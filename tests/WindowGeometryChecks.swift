@@ -17,16 +17,31 @@ enum WindowGeometryChecks {
             precondition(WindowGeometry.flip(appKit, mainScreenHeight: displayHeight) == ax)
             let groupFrame = WindowGeometry.enclosing(appKit)
             precondition(WindowGeometry.content(in: groupFrame) == appKit)
-            precondition(groupFrame.maxY - appKit.maxY == WindowGeometry.header + 10, "Reserve the header and its gap")
+            precondition(groupFrame.maxY - appKit.maxY == WindowGeometry.header, "Reserve the header and its gap")
             precondition(groupFrame.minX == appKit.minX && groupFrame.minY == appKit.minY)
             precondition(groupFrame.width == appKit.width, "There must be no side borders")
             let header = WindowGeometry.headerFrame(above: appKit)
-            precondition(header.height == 40 && header.minY - appKit.maxY == 10)
+            precondition(header.height == 28 && header.minY == appKit.maxY)
             precondition(header.minX == appKit.minX && header.width == appKit.width)
             precondition(WindowGeometry.contentFrame(below: header, height: appKit.height) == appKit,
                          "Header movement must preserve the actual window height")
             let overlap = header.intersection(appKit)
             precondition(overlap.isNull || overlap.height == 0, "The header must never cover app content")
+        }
+
+        // Both styles must round-trip the same app frame and remain on screen.
+        let appFrame = CGRect(x: 100, y: 200, width: 800, height: 500)
+        let usable = CGRect(x: 0, y: 0, width: 1200, height: 900)
+        for style in VentanicaStyle.allCases {
+            let whole = WindowGeometry.enclosing(appFrame, style: style)
+            precondition(WindowGeometry.content(in: whole, style: style) == appFrame)
+            let header = WindowGeometry.headerFrame(above: appFrame, style: style)
+            precondition(header.height == (style == .tabs ? 28 : 40))
+            precondition(header.minY - appFrame.maxY == (style == .tabs ? 0 : 10))
+            precondition(WindowGeometry.contentFrame(below: header, height: appFrame.height, style: style) == appFrame)
+            let fitted = WindowGeometry.fittingContent(usable, to: usable, style: style)
+            precondition(WindowGeometry.enclosing(fitted, style: style) == usable)
+            precondition(WindowGeometry.fittingContent(fitted, to: usable, style: style) == fitted)
         }
 
         let start = CGRect(x: 200, y: 300, width: 800, height: 600)
@@ -47,17 +62,17 @@ enum WindowGeometryChecks {
         let widerHeader = CGRect(x: header.minX, y: header.minY, width: 1100, height: header.height)
         let widerContent = WindowGeometry.contentFrame(below: widerHeader, height: start.height)
         precondition(widerContent.size == CGSize(width: 1100, height: start.height))
-        precondition(widerHeader.minY - widerContent.maxY == 10)
+        precondition(widerHeader.minY == widerContent.maxY)
 
         // Maximizing reserves space for the header AND reduces app height;
         // shifting a full-height window down would push its bottom offscreen.
         let visibleScreen = CGRect(x: 80, y: 45, width: 1360, height: 829)
         let maximized = WindowGeometry.fittingContent(visibleScreen, to: visibleScreen)
-        precondition(maximized == CGRect(x: 80, y: 45, width: 1360, height: 779))
+        precondition(maximized == CGRect(x: 80, y: 45, width: 1360, height: 801))
         precondition(WindowGeometry.enclosing(maximized) == visibleScreen)
         let topPinned = CGRect(x: 200, y: visibleScreen.maxY - 400, width: 800, height: 400)
         let lowered = WindowGeometry.fittingContent(topPinned, to: visibleScreen)
-        precondition(lowered == topPinned.offsetBy(dx: 0, dy: -50), "Keep size when translation alone fits")
+        precondition(lowered == topPinned.offsetBy(dx: 0, dy: -28), "Keep size when translation alone fits")
         let normal = CGRect(x: 200, y: 100, width: 800, height: 500)
         precondition(WindowGeometry.fittingContent(normal, to: visibleScreen) == normal)
         for display in [visibleScreen, CGRect(x: -1440, y: -120, width: 1440, height: 860),

@@ -16,6 +16,7 @@ struct VentanicasApp: App {
         .commands {
             CommandGroup(replacing: .newItem) { }
             CommandMenu("Ventanicas") {
+                StyleMenu(store: store)
                 Toggle("Detectar Control + arrastrar", isOn: $store.monitoringEnabled)
                 Button("Separar todas las ventanicas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
             }
@@ -57,9 +58,26 @@ private struct StatusMenu: View {
         Button("Agrupar apps en ventanicas") { store.groupAppsInVentanicas() }
             .disabled(!store.hasAccess || store.isGroupingApps)
         Toggle("Detectar Control + arrastrar", isOn: Bindable(store).monitoringEnabled)
+        StyleMenu(store: store)
         ForEach(store.groups) { group in Button(group.name) { store.show(group) } }
         Divider()
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
         Button("Salir de Ventanicas") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+}
+
+private struct StyleMenu: View {
+    let store: WorkspaceStore
+
+    var body: some View {
+        Menu("Estilo de ventanica") {
+            Picker("Estilo", selection: Bindable(store).style) {
+                ForEach(VentanicaStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
     }
 }

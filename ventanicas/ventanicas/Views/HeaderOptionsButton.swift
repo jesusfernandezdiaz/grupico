@@ -50,6 +50,7 @@ final class HeaderOptionsControl: NSButton {
     }
 
     override func mouseDown(with event: NSEvent) {
+        NSApp.preventWindowOrdering()
         // NSButton/NSMenu track the mouse synchronously. Do not activate a
         // grouped app after tracking, which would dismiss the menu or picker.
         (window as? VentanicaPanel)?.suppressActivationForMouseSequence()

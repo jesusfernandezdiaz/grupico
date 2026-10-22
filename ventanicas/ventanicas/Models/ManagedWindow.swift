@@ -29,6 +29,7 @@ final class Ventanica: Identifiable {
     var windows: [ManagedWindow]
     var selectedID: CGWindowID
     var name: String
+    var style: VentanicaStyle = .tabs
     var tintColor: NSColor?
 
     init(windows: [ManagedWindow], name: String) {

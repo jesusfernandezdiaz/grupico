@@ -1,9 +1,21 @@
 import Foundation
 import CoreGraphics
 
+nonisolated enum VentanicaStyle: String, CaseIterable, Identifiable {
+    case tabs
+    case pills
+
+    var id: String { rawValue }
+    var title: String { self == .tabs ? "Pestañas" : "Cabecera con píldoras" }
+    var headerHeight: CGFloat { self == .tabs ? 28 : 40 }
+    var headerGap: CGFloat { self == .tabs ? 0 : 10 }
+    var tabSpacing: CGFloat { self == .tabs ? -10 : 5 }
+    var tabInset: CGFloat { self == .tabs ? 24 : 0 }
+}
+
 nonisolated enum WindowGeometry {
-    static let header: CGFloat = 40
-    static let headerGap: CGFloat = 10
+    static let header: CGFloat = 28
+    static let headerGap: CGFloat = 0
 
     // AX uses a top-left origin on the main display; AppKit uses bottom-left.
     // Do not use the union of all displays: screens above the main one have negative AX y.
@@ -11,21 +23,21 @@ nonisolated enum WindowGeometry {
         CGRect(x: rect.minX, y: mainScreenHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    static func content(in frame: CGRect) -> CGRect {
+    static func content(in frame: CGRect, style: VentanicaStyle = .tabs) -> CGRect {
         CGRect(x: frame.minX, y: frame.minY,
-               width: max(1, frame.width), height: max(1, frame.height - header - headerGap))
+               width: max(1, frame.width), height: max(1, frame.height - style.headerHeight - style.headerGap))
     }
 
-    static func enclosing(_ content: CGRect) -> CGRect {
-        CGRect(x: content.minX, y: content.minY, width: content.width, height: content.height + header + headerGap)
+    static func enclosing(_ content: CGRect, style: VentanicaStyle = .tabs) -> CGRect {
+        CGRect(x: content.minX, y: content.minY, width: content.width, height: content.height + style.headerHeight + style.headerGap)
     }
 
-    static func headerFrame(above content: CGRect) -> CGRect {
-        CGRect(x: content.minX, y: content.maxY + headerGap, width: content.width, height: header)
+    static func headerFrame(above content: CGRect, style: VentanicaStyle = .tabs) -> CGRect {
+        CGRect(x: content.minX, y: content.maxY + style.headerGap, width: content.width, height: style.headerHeight)
     }
 
-    static func contentFrame(below headerFrame: CGRect, height: CGFloat) -> CGRect {
-        CGRect(x: headerFrame.minX, y: headerFrame.minY - headerGap - max(1, height),
+    static func contentFrame(below headerFrame: CGRect, height: CGFloat, style: VentanicaStyle = .tabs) -> CGRect {
+        CGRect(x: headerFrame.minX, y: headerFrame.minY - style.headerGap - max(1, height),
                width: headerFrame.width, height: max(1, height))
     }
 
@@ -43,8 +55,8 @@ nonisolated enum WindowGeometry {
 
     /// Fit the complete group, reserving the header before limiting app height.
     /// A maximized app keeps its bottom edge instead of overflowing below it.
-    static func fittingContent(_ contentFrame: CGRect, to visibleScreen: CGRect) -> CGRect {
-        content(in: clamped(enclosing(contentFrame), to: visibleScreen))
+    static func fittingContent(_ contentFrame: CGRect, to visibleScreen: CGRect, style: VentanicaStyle = .tabs) -> CGRect {
+        content(in: clamped(enclosing(contentFrame, style: style), to: visibleScreen), style: style)
     }
 
     /// Use the display containing most of the app, not the first intersecting

@@ -5,10 +5,10 @@ enum TabStripLayoutChecks {
     static func main() {
         let widths: [CGFloat] = [100, 160, 80]
         let compact = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 120)
-        precondition(compact.tabs.map(\.minX) == [0, 105, 270])
-        precondition(compact.width == 366 && compact.gap == nil)
+        precondition(compact.tabs.map(\.minX) == [24, 114, 264])
+        precondition(compact.width == 360 && compact.gap == nil)
 
-        // Opening a gap must preserve every tab's own width and prevent overlap,
+        // Opening a gap must preserve every tab's own width and the shared overlap,
         // including a dragged tab wider than any of its neighbors.
         for gapWidth: CGFloat in [88, 120, 280] {
             for index in 0...widths.count {
@@ -18,7 +18,7 @@ enum TabStripLayoutChecks {
                 var occupied = plan.tabs
                 occupied.insert(plan.gap!, at: index)
                 for pair in zip(occupied, occupied.dropFirst()) {
-                    precondition(pair.1.minX - pair.0.maxX == 5)
+                    precondition(pair.1.minX - pair.0.maxX == -10)
                 }
                 // A stationary pointer in the open slot must never toggle the
                 // gap back and forth as its neighbors move out of the way.
@@ -26,6 +26,10 @@ enum TabStripLayoutChecks {
                                                            frames: plan.tabs, current: index) == index)
             }
         }
+
+        let pills = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 0, spacing: 5, leadingInset: 0)
+        precondition(pills.tabs.map(\.minX) == [0, 105, 270])
+        precondition(pills.width == 366)
 
         let open = TabStripLayout.frames(widths: widths, gapIndex: 2, gapWidth: 120)
         precondition(TabStripLayout.insertionIndex(centerX: 330, frames: open.tabs, current: 2) == 2)

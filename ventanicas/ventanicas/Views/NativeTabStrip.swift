@@ -98,6 +98,14 @@ final class NativeTabStripView: NSView {
                 document.addSubview(cell)
             }
         }
+        // AppKit subview order controls both painting and mouse targeting.
+        // Earlier tabs cover later ones; selection always comes to the front.
+        for cell in orderedCells.reversed() {
+            document.addSubview(cell, positioned: .above, relativeTo: nil)
+        }
+        if let active = cells[selectedID] {
+            document.addSubview(active, positioned: .above, relativeTo: nil)
+        }
         // Publishing control bounds updates the SwiftUI bridge too. Do not let
         // that feedback cancel a running gap animation with identical geometry.
         if previousIDs != windows.map(\.id) || previousWidths != orderedCells.map(\.preferredWidth) {
@@ -152,7 +160,7 @@ final class NativeTabStripView: NSView {
 
     private func relayout(animated: Bool) {
         let cells = orderedCells
-        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth)
+        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth, spacing: group.style.tabSpacing, leadingInset: group.style.tabInset)
         layoutFrames = plan.tabs
         document.setFrameSize(NSSize(width: max(scrollView.contentSize.width, plan.width), height: 28))
         NSAnimationContext.runAnimationGroup { context in
@@ -198,7 +206,7 @@ final class NativeTabCell: NSView {
     var isLifted = false { didSet { needsDisplay = true } }
     var preferredWidth: CGFloat {
         let text = member.tabName as NSString
-        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 66))
+        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + (strip?.group.style == .pills ? 66 : 82)))
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -238,25 +246,22 @@ final class NativeTabCell: NSView {
 
     override func layout() { super.layout(); hosting.frame = bounds }
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if isLifted {
-            NSColor.windowBackgroundColor.withAlphaComponent(0.9).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14).fill()
-        }
-    }
-
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
+        let inside = strip?.group.style == .pills
+            ? Capsule().path(in: bounds).contains(local)
+            : BrowserTabShape().path(in: bounds).contains(local)
+        guard inside else { return nil }
         // Keep the native close button and SwiftUI context menu interactive.
-        if NSApp.currentEvent?.type == .rightMouseDown || local.x > bounds.maxX - 30 {
+        if NSApp.currentEvent?.type == .rightMouseDown || local.x > bounds.maxX - 40 {
             return super.hitTest(point)
         }
         return self
     }
 
     override func mouseDown(with event: NSEvent) {
+        NSApp.preventWindowOrdering()
         guard let strip, let store = strip.store, let window else { return }
         let origin = window.convertPoint(toScreen: event.locationInWindow)
         // Do not select or lift the tab until the gesture is known. A regular

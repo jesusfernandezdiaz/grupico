@@ -32,8 +32,8 @@ final class HeaderDragConfigurationView: NSView {
     }
 
     func publish() {
-        (window as? VentanicaPanel)?.configureHeaderDragging(excluding: excludedFrames, isTabDragActive: isTabDragActive)
         (window as? VentanicaPanel)?.setHeaderTint(tintColor)
+        (window as? VentanicaPanel)?.configureHeaderDragging(excluding: excludedFrames, isTabDragActive: isTabDragActive)
     }
 }
 
@@ -42,6 +42,7 @@ final class HeaderDragView: NSView {
     var excludedFrames: [CGRect] = []
     let interactiveControls = NSHashTable<NSView>.weakObjects()
     var isEnabled = true
+    var rounded = false
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -50,7 +51,8 @@ final class HeaderDragView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard isEnabled,
-              NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).contains(local),
+              bounds.contains(local),
+              !rounded || NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).contains(local),
               !excludedFrames.contains(where: { $0.contains(local) }),
               !interactiveControls.allObjects.contains(where: { control in
                   control.window === window && !control.isHiddenOrHasHiddenAncestor &&
@@ -60,6 +62,7 @@ final class HeaderDragView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        NSApp.preventWindowOrdering()
         window?.performDrag(with: event)
     }
 }

@@ -6,7 +6,7 @@ struct VentanicaFrameView: View {
     @State private var tabFrames: [CGWindowID: CGRect] = [:]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: group.style == .pills ? 8 : 4) {
             NativeTabStrip(group: group, windows: group.windows, selectedID: group.selectedID,
                            tint: group.tintColor, store: store, onFramesChanged: { tabFrames = $0 })
                 .frame(maxWidth: .infinity)
@@ -14,15 +14,17 @@ struct VentanicaFrameView: View {
             HeaderOptionsButton(group: group, store: store)
                 .frame(width: 28, height: 28)
         }
-        .padding(.horizontal, 8)
-        .frame(height: WindowGeometry.header)
-        .contentShape(Capsule(style: .circular))
+        .padding(.horizontal, group.style == .pills ? 8 : 0)
+        .frame(height: group.style.headerHeight)
+        .contentShape(Rectangle())
         .overlay {
             HeaderDragRegion(excludedFrames: Array(tabFrames.values),
                              isTabDragActive: store.draggedTab != nil, tintColor: group.tintColor)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background { WindowFrameSurface(tint: group.tintColor.map { Color(nsColor: $0) }) }
+        .background {
+            if group.style == .pills { WindowFrameSurface(tint: group.tintColor.map { Color(nsColor: $0) }) }
+        }
         .ignoresSafeArea()
         .allowsWindowActivationEvents(true)
     }
@@ -42,7 +44,7 @@ struct VentanicaTabView: View {
                 Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.leading, 8).padding(.vertical, 5)
+            .padding(.leading, group.style == .pills ? 8 : 16).padding(.vertical, 5)
             Button { store.detach(member, from: group) } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).padding(6)
             }
@@ -50,8 +52,8 @@ struct VentanicaTabView: View {
             .help("Liberar \(member.tabName) sin cerrar su ventana")
             .accessibilityLabel("Liberar \(member.tabName)")
         }
-        .padding(.trailing, 4).frame(height: 28)
-        .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }))
+        .padding(.trailing, group.style == .pills ? 4 : 12).frame(height: 28)
+        .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }, style: group.style))
         .help(member.label)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(member.tabName)

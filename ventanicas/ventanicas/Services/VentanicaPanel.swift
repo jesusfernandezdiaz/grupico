@@ -16,35 +16,35 @@ class VentanicaPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func installContent<Content: View>(_ content: Content) {
+    func installContent<Content: View>(_ content: Content, style: VentanicaStyle = .tabs) {
         let hosting = FrameHostingView(rootView: content)
         hosting.wantsLayer = true
         hosting.sizingOptions = []
-        // Position the visible pill using the window frame itself: no native
-        // titlebar or hosting safe-area inset may add to the 10-point app gap.
+        // Both styles use their exact panel geometry, without native titlebar insets.
         hosting.safeAreaRegions = []
         hosting.frame = NSRect(origin: .zero, size: frame.size)
         hosting.autoresizingMask = [.width, .height]
         let container = HeaderContentView(frame: hosting.frame)
         container.wantsLayer = true
-        container.layer?.cornerRadius = WindowGeometry.header / 2
-        container.layer?.cornerCurve = .circular
-        container.layer?.masksToBounds = true
-        container.layer?.needsDisplayOnBoundsChange = true
+        container.showsHeader = style == .pills
+        if style == .pills {
+            container.layer?.cornerRadius = style.headerHeight / 2
+            container.layer?.masksToBounds = true
+        }
         let foreground = HeaderForegroundView(frame: container.bounds)
         foreground.autoresizingMask = [.width, .height]
         foreground.addSubview(hosting)
         let dragView = HeaderDragView(frame: container.bounds)
         dragView.autoresizingMask = [.width, .height]
+        dragView.rounded = style == .pills
         dragView.isEnabled = false // wait until SwiftUI has supplied control bounds
         foreground.addSubview(dragView, positioned: .above, relativeTo: hosting)
-        if #available(macOS 26.0, *) {
+        glassSurface = nil
+        if #available(macOS 26.0, *), style == .pills {
             let glass = NSGlassEffectView(frame: container.bounds)
-            glass.cornerRadius = WindowGeometry.header / 2
+            glass.cornerRadius = style.headerHeight / 2
             glass.style = .regular
             glass.autoresizingMask = [.width, .height]
-            // Only contentView is guaranteed to render above the glass. A
-            // SwiftUI glass background can otherwise refract the tabs themselves.
             glass.contentView = foreground
             container.addSubview(glass)
             glassSurface = glass
@@ -55,8 +55,8 @@ class VentanicaPanel: NSPanel {
         contentView = container
         ignoresMouseEvents = false
         invalidateShadow()
-        minSize = NSSize(width: 460, height: WindowGeometry.header)
-        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: WindowGeometry.header)
+        minSize = NSSize(width: 460, height: style.headerHeight)
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: style.headerHeight)
         isMovable = true
         // HeaderDragView starts native dragging only outside tabs and menus.
         isMovableByWindowBackground = false
@@ -99,6 +99,10 @@ class VentanicaPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {
+            // Delaying ordering in the hit view only postpones the automatic
+            // raise until mouse-up. Cancel it for the whole click sequence;
+            // the controller explicitly orders this panel behind the apps.
+            NSApp.preventWindowOrdering()
             suppressMouseActivation = false
             // A cancelled tab drag may leave its model payload around.
             // A fresh mouse-down ends that session before native hit testing;
@@ -124,17 +128,19 @@ final class HeaderForegroundView: NSView {
 
 @MainActor
 final class HeaderContentView: NSView {
+    var showsHeader = false
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        // A behind-window material alone can leave fully transparent pixels in
-        // the window's own surface. WindowServer can pass clicks through those
-        // pixels before AppKit ever gets to hitTest. Paint the entire visible
-        // pill into that surface, keeping it translucent and its corners clear.
-        NSColor.windowBackgroundColor.withAlphaComponent(0.12).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2,
-                     yRadius: bounds.height / 2).fill()
+        // WindowServer needs a nonzero alpha for input in the empty strip.
+        // The pill style also paints its rounded header surface.
+        NSColor.windowBackgroundColor.withAlphaComponent(showsHeader ? 0.12 : 0.001).setFill()
+        if showsHeader {
+            NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        } else {
+            bounds.fill()
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {

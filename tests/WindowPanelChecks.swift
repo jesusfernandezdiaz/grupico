@@ -70,14 +70,9 @@ enum WindowPanelChecks {
             }
             dragRegion.excludedFrames = savedExclusions
             panel.configureHeaderDragging(excluding: dragRegion.excludedFrames, isTabDragActive: false)
-            var foreground: NSView?
-            if #available(macOS 26.0, *), let glass = panel.contentView?.subviews.first as? NSGlassEffectView {
-                foreground = glass.contentView
-                if !(foreground is HeaderForegroundView) || glass.cornerRadius != 20 {
-                    failures.append("tabs are not in the glass foreground contentView")
-                }
-            } else {
-                foreground = panel.contentView?.subviews.first
+            let foreground = panel.contentView?.subviews.first
+            if !(foreground is HeaderForegroundView) {
+                failures.append("tab panel still contains a full-width material")
             }
             if let container = panel.contentView, let input = foreground?.subviews.last as? HeaderDragView {
                 let backgroundPoint = input.convert(CGPoint(x: 300, y: 20), to: container)
@@ -109,8 +104,8 @@ enum WindowPanelChecks {
                 if panel.frame.height != WindowGeometry.header || (!overlap.isNull && overlap.height > 0 && overlap.width > 0) {
                     failures.append(description)
                 }
-                if abs(panel.frame.minY - member.frame.maxY - 10) > 0.5 {
-                    failures.append("header gap is not 10 points")
+                if abs(panel.frame.minY - member.frame.maxY) > 0.5 {
+                    failures.append("tabs are not flush with the app")
                 }
             }
             panel.showHeader(behind: CGWindowID(member.windowNumber))
@@ -139,6 +134,27 @@ enum WindowPanelChecks {
             panel.setFrame(widened, display: true)
             if panel.frame.width != widened.width { failures.append("header width cannot change") }
             checkHeader("width change expanded the header over the app")
+            // Reinstalling the pill header must restore the native material and
+            // fixed height, then switching back must remove that full-width surface.
+            for style in [VentanicaStyle.pills, .tabs] {
+                panel.minSize = .zero
+                panel.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                let styledFrame = WindowGeometry.headerFrame(above: member.frame, style: style)
+                panel.setFrame(styledFrame, display: false)
+                panel.installContent(Color.clear, style: style)
+                if panel.frame != styledFrame || panel.minSize.height != style.headerHeight
+                    || panel.maxSize.height != style.headerHeight {
+                    failures.append("style change did not update the fixed header geometry")
+                }
+                if let surface = panel.contentView as? HeaderContentView,
+                   surface.showsHeader != (style == .pills) {
+                    failures.append("style change did not update the header background")
+                }
+                if #available(macOS 26.0, *) {
+                    let hasGlass = panel.contentView?.subviews.first is NSGlassEffectView
+                    if hasGlass != (style == .pills) { failures.append("style change did not update the glass surface") }
+                }
+            }
             panel.close()
             member.close()
             let result = failures.isEmpty ? "PASS: header-only geometry, click delivery, focus and width resizing" : "FAIL: " + failures.joined(separator: "; ")
