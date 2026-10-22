@@ -1,0 +1,207 @@
+import AppKit
+import ApplicationServices
+
+@MainActor
+final class AccessibilityService {
+    init() {
+        // Bound cross-process waits, including descendant elements, when an app hangs.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    var isTrusted: Bool { AXIsProcessTrusted() }
+    var mainScreenHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
+
+    func requestAccess() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    func value(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
+        return result
+    }
+
+    func frame(_ element: AXUIElement) -> CGRect? {
+        guard let position = value(element, kAXPositionAttribute),
+              let size = value(element, kAXSizeAttribute),
+              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+              AXValueGetValue(size as! AXValue, .cgSize, &dimensions) else { return nil }
+        return WindowGeometry.flip(CGRect(origin: point, size: dimensions), mainScreenHeight: mainScreenHeight)
+    }
+
+    func isMinimized(_ window: ManagedWindow) -> Bool {
+        value(window.element, kAXMinimizedAttribute) as? Bool ?? false
+    }
+
+    func windowTitle(_ window: ManagedWindow) -> String? {
+        value(window.element, kAXTitleAttribute) as? String
+    }
+
+    func isFocused(_ window: ManagedWindow) -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
+              let focused = value(AXUIElementCreateApplication(window.pid), kAXFocusedWindowAttribute) else { return false }
+        return CFEqual(focused, window.element)
+    }
+
+    func focusedWindow(in windows: [ManagedWindow]) -> ManagedWindow? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              windows.contains(where: { $0.pid == pid }) else { return nil }
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.05)
+        guard let focused = value(application, kAXFocusedWindowAttribute) else { return nil }
+        return windows.first { $0.pid == pid && CFEqual($0.element, focused) }
+    }
+
+    // Read current compositor geometry during a native app drag. This avoids
+    // synchronous AX position + size requests on every display tick.
+    func windowServerFrame(_ window: ManagedWindow) -> CGRect? {
+        guard let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]],
+              let entry = entries.first,
+              entry[kCGWindowNumber as String] as? CGWindowID == window.id,
+              entry[kCGWindowOwnerPID as String] as? pid_t == window.pid,
+              entry[kCGWindowIsOnscreen as String] as? Bool == true,
+              let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds),
+              !rect.isNull, !rect.isInfinite, rect.width > 0, rect.height > 0 else { return nil }
+        return WindowGeometry.flip(rect, mainScreenHeight: mainScreenHeight)
+    }
+
+    func isAlive(_ window: ManagedWindow) -> Bool {
+        // A transient cannotComplete is not evidence that the user closed a window.
+        guard NSRunningApplication(processIdentifier: window.pid)?.isTerminated == false else { return false }
+        var result: CFTypeRef?
+        return AXUIElementCopyAttributeValue(window.element, kAXRoleAttribute as CFString, &result) != .invalidUIElement
+    }
+
+    func canManage(_ window: ManagedWindow) -> Bool {
+        guard value(window.element, "AXFullScreen") as? Bool != true else { return false }
+        return [kAXPositionAttribute, kAXSizeAttribute].allSatisfy { attribute in
+            var settable = DarwinBoolean(false)
+            return AXUIElementIsAttributeSettable(window.element, attribute as CFString, &settable) == .success && settable.boolValue
+        }
+    }
+
+    @discardableResult
+    func setMinimized(_ minimized: Bool, _ window: ManagedWindow) -> Bool {
+        AXUIElementSetAttributeValue(window.element, kAXMinimizedAttribute as CFString,
+                                     minimized ? kCFBooleanTrue : kCFBooleanFalse) == .success
+    }
+
+    @discardableResult
+    func ensureVisible(_ window: ManagedWindow) -> Bool {
+        !isMinimized(window) || setMinimized(false, window)
+    }
+
+    @discardableResult
+    func setFrame(_ frame: CGRect, _ window: ManagedWindow) -> Bool {
+        let axFrame = WindowGeometry.flip(frame, mainScreenHeight: mainScreenHeight)
+        var point = axFrame.origin
+        var size = axFrame.size
+        guard let positionValue = AXValueCreate(.cgPoint, &point), let sizeValue = AXValueCreate(.cgSize, &size) else { return false }
+        let moved = AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, positionValue)
+        let resized = AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, sizeValue)
+        // Some apps shift their origin as a side effect of resizing.
+        _ = AXUIElementSetAttributeValue(window.element, kAXPositionAttribute as CFString, positionValue)
+        return moved == .success && resized == .success
+    }
+
+    func raise(_ window: ManagedWindow, activating: Bool = true) {
+        let application = AXUIElementCreateApplication(window.pid)
+        if activating {
+            if let running = NSRunningApplication(processIdentifier: window.pid) {
+                if NSApp.isActive { NSApp.yieldActivation(to: running) }
+                running.activate()
+            }
+            // A nonactivating header can be clicked while another app owns
+            // activation. Raising a window alone does not give it keyboard focus.
+            _ = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        }
+        if activating || NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid {
+            _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            var settable = DarwinBoolean(false)
+            if AXUIElementIsAttributeSettable(application, kAXFocusedWindowAttribute as CFString, &settable) == .success,
+               settable.boolValue {
+                _ = AXUIElementSetAttributeValue(application, kAXFocusedWindowAttribute as CFString, window.element)
+            }
+            _ = AXUIElementSetAttributeValue(window.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        }
+        AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+    }
+
+    @discardableResult
+    func restore(_ window: ManagedWindow) -> Bool {
+        guard isAlive(window) else { return true }
+        let unminimized = ensureVisible(window)
+        let positioned = setFrame(window.originalFrame, window)
+        let minimized = isMinimized(window) == window.originallyMinimized || setMinimized(window.originallyMinimized, window)
+        return unminimized && positioned && minimized
+    }
+
+    func topWindowID(at point: CGPoint, excluding excludedID: CGWindowID) -> CGWindowID? {
+        guard let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for entry in entries {
+            guard entry[kCGWindowLayer as String] as? Int == 0,
+                  let id = entry[kCGWindowNumber as String] as? CGWindowID, id != excludedID,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds),
+                  WindowGeometry.flip(rect, mainScreenHeight: mainScreenHeight).contains(point) else { continue }
+            return id
+        }
+        return nil
+    }
+
+    func frontToBackWindowIDs() -> [CGWindowID] {
+        guard let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return entries.compactMap { entry in
+            guard entry[kCGWindowLayer as String] as? Int == 0,
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return nil }
+            return entry[kCGWindowNumber as String] as? CGWindowID
+        }
+    }
+
+    // Window-server metadata gives front-to-back order without recording screen contents.
+    // Match the AX window by PID and geometry; no private window-ID API is used.
+    func visibleWindows(at point: CGPoint? = nil, excluding excludedID: CGWindowID? = nil, firstOnly: Bool = false) -> [ManagedWindow] {
+        guard isTrusted,
+              let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var appWindows: [pid_t: [AXUIElement]] = [:]
+        var result: [ManagedWindow] = []
+        for entry in entries {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  entry[kCGWindowLayer as String] as? Int == 0,
+                  let id = entry[kCGWindowNumber as String] as? CGWindowID,
+                  id != excludedID,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let cgFrame = CGRect(dictionaryRepresentation: bounds),
+                  cgFrame.width > 120, cgFrame.height > 80,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
+            let expected = WindowGeometry.flip(cgFrame, mainScreenHeight: mainScreenHeight)
+            if let point, !expected.contains(point) { continue }
+            if appWindows[pid] == nil {
+                let application = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(application, 0.2)
+                appWindows[pid] = value(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
+            }
+            guard let element = appWindows[pid]?.first(where: { element in
+                // Two windows from one app may have identical bounds. Assign
+                // each AX element once instead of repeatedly matching the first.
+                guard !result.contains(where: { CFEqual($0.element, element) }),
+                      value(element, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole else { return false }
+                guard let actual = frame(element) else { return false }
+                return abs(actual.minX - expected.minX) < 3 && abs(actual.minY - expected.minY) < 3
+                    && abs(actual.width - expected.width) < 3 && abs(actual.height - expected.height) < 3
+            }) else { continue }
+            result.append(ManagedWindow(id: id, element: element, pid: pid,
+                                        appName: app.localizedName ?? "App", title: value(element, kAXTitleAttribute) as? String ?? "",
+                                        originalFrame: expected, originallyMinimized: value(element, kAXMinimizedAttribute) as? Bool ?? false))
+            if firstOnly { return result }
+        }
+        return result
+    }
+}

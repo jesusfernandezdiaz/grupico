@@ -1,0 +1,322 @@
+import AppKit
+import Observation
+
+@Observable @MainActor
+final class WorkspaceStore {
+    let accessibility = AccessibilityService()
+    var groups: [Ventanica] = []
+    var hasAccess = false
+    var monitoringEnabled = true
+    var message: String?
+    var draggedTab: TabDragPayload?
+    @ObservationIgnored var lastTabDrop = Date.distantPast
+    @ObservationIgnored lazy var tabDragging = LiveTabDragCoordinator(store: self)
+    private(set) var recoveryWindows: [ManagedWindow] = []
+    private(set) var isGroupingApps = false
+    private var controllers: [UUID: VentanicaWindowController] = [:]
+    private var timer: Timer?
+    private var counter = 0
+    private let presentation = DropPresentation()
+    private let colorPicker = VentanicaColorPicker()
+    private var dragMonitor: WindowDragMonitor?
+    private var focusClickMonitor: Any?
+
+    func start() {
+        guard timer == nil else { return }
+        let monitor = WindowDragMonitor(accessibility: accessibility)
+        monitor.isEnabled = { [weak self] in self?.monitoringEnabled == true }
+        monitor.mayDrag = { [weak self] window in self?.group(containing: window) == nil }
+        monitor.onHover = { [weak self] source, point in self?.hover(source, at: point) }
+        monitor.onDrop = { [weak self] source, point in self?.drop(source, at: point) }
+        dragMonitor = monitor
+        poll()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+    }
+
+    func requestAccess() { accessibility.requestAccess() }
+
+    func groupAppsInVentanicas() {
+        guard accessibility.isTrusted else { requestAccess(); return }
+        guard !isGroupingApps else { return }
+        isGroupingApps = true
+        // Let the menu finish tracking before moving any windows. Take one
+        // current-Space snapshot before the first group changes their geometry.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            defer { self.isGroupingApps = false }
+            self.groupCurrentSpaceWindowsByApp()
+        }
+    }
+
+    private func groupCurrentSpaceWindowsByApp() {
+        guard accessibility.isTrusted else { return }
+        let windows = accessibility.visibleWindows().filter {
+            !accessibility.isMinimized($0) && accessibility.canManage($0)
+        }
+        let byApp = Dictionary(grouping: windows, by: \.pid)
+        var visited: Set<pid_t> = []
+        for window in windows where visited.insert(window.pid).inserted {
+            guard let members = byApp[window.pid], members.count > 1 else { continue }
+            let available = members.filter { member in
+                group(containing: member) == nil && !recoveryWindows.contains { $0.isSame(as: member) }
+            }
+            guard !available.isEmpty else { continue }
+            // Reuse a same-app group on this Space. Mixed groups made manually
+            // keep their membership; rerunning the command never duplicates tabs.
+            let destination = members.compactMap { group(containing: $0) }.first { group in
+                group.windows.allSatisfy { $0.pid == window.pid }
+            }
+            if let destination {
+                for member in available { addWithoutActivating(member, to: destination) }
+            } else if available.count > 1 {
+                create(available, name: window.appName, activating: false)
+            }
+        }
+    }
+
+    func group(containing window: ManagedWindow) -> Ventanica? {
+        groups.first { $0.windows.contains { $0.isSame(as: window) } }
+    }
+
+    func report(_ message: String) { self.message = message }
+
+    func select(_ window: ManagedWindow, in group: Ventanica) { controllers[group.id]?.select(window.id) }
+
+    func selectTab(_ window: ManagedWindow, in group: Ventanica) {
+        controllers[group.id]?.requestSelection(window.id)
+    }
+
+    func controller(for groupID: UUID) -> VentanicaWindowController? { controllers[groupID] }
+
+    func beginFrameInteraction() { draggedTab = nil }
+
+    var canActivateFromFrame: Bool {
+        draggedTab == nil && Date().timeIntervalSince(lastTabDrop) > 0.3
+    }
+
+    func closeEmptyGroup(_ group: Ventanica) {
+        if group.windows.isEmpty { removeFrame(group) }
+    }
+
+    func chooseColor(for group: Ventanica) {
+        guard groups.contains(where: { $0.id == group.id }) else { return }
+        colorPicker.show(for: group)
+    }
+
+    func resetColor(for group: Ventanica) { colorPicker.reset(for: group) }
+
+    func rename(_ member: ManagedWindow, in group: Ventanica) {
+        guard let name = TabRenamePrompt.name(for: member),
+              groups.contains(where: { $0.id == group.id }),
+              let index = group.windows.firstIndex(where: { $0.id == member.id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        group.windows[index].customName = trimmed.isEmpty ? nil : trimmed
+        controllers[group.id]?.refreshTitle()
+    }
+
+    func show(_ group: Ventanica) {
+        if controllers[group.id]?.window?.isMiniaturized == true { controllers[group.id]?.window?.deminiaturize(nil) }
+        controllers[group.id]?.present()
+    }
+
+    func detach(_ member: ManagedWindow, from group: Ventanica) {
+        controllers[group.id]?.pauseSynchronization()
+        defer { controllers[group.id]?.resumeSynchronization() }
+        guard accessibility.restore(member) else {
+            report("No se ha podido restaurar \(member.appName). Vuelve a intentarlo cuando la app responda.")
+            return
+        }
+        group.windows.removeAll { $0.id == member.id }
+        if group.windows.isEmpty { removeFrame(group) }
+        else if group.selectedID == member.id, let first = group.windows.first { select(first, in: group) }
+    }
+
+    func dissolve(_ group: Ventanica) {
+        controllers[group.id]?.pauseSynchronization()
+        defer { controllers[group.id]?.resumeSynchronization() }
+        let failed = group.windows.filter { !accessibility.restore($0) }
+        if failed.isEmpty { removeFrame(group) }
+        else {
+            group.windows = failed
+            group.selectedID = failed[0].id
+            report("Quedan ventanas por restaurar. Comprueba Accesibilidad y vuelve a pulsar Separar todas.")
+        }
+    }
+
+    func dissolveAll() { for group in groups { dissolve(group) } }
+
+    func recoverWindows() {
+        recoveryWindows = recoveryWindows.filter { !accessibility.restore($0) }
+        if recoveryWindows.isEmpty { message = nil }
+    }
+
+    func prepareToQuit() -> Bool {
+        tabDragging.cancel()
+        dissolveAll()
+        recoverWindows()
+        guard groups.isEmpty, recoveryWindows.isEmpty else { return false }
+        timer?.invalidate()
+        timer = nil
+        dragMonitor?.stop()
+        stopFocusClickMonitor()
+        presentation.dismiss()
+        return true
+    }
+
+    private func removeFrame(_ group: Ventanica) {
+        colorPicker.dismiss(for: group)
+        controllers.removeValue(forKey: group.id)?.closeFrame()
+        groups.removeAll { $0.id == group.id }
+    }
+
+    private func startFocusClickMonitor() {
+        guard focusClickMonitor == nil else { return }
+        // A click can raise an already focused window without an AX focus-change
+        // notification. Observe its completion without intercepting the click.
+        focusClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.hasAccess,
+                      let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+                for group in self.groups where group.windows.contains(where: { $0.pid == pid }) {
+                    self.controllers[group.id]?.scheduleFocusReconciliation()
+                }
+            }
+        }
+    }
+
+    private func stopFocusClickMonitor() {
+        if let focusClickMonitor { NSEvent.removeMonitor(focusClickMonitor) }
+        focusClickMonitor = nil
+    }
+
+    private func poll() {
+        let trusted = accessibility.isTrusted
+        if trusted != hasAccess {
+            hasAccess = trusted
+            if trusted {
+                dragMonitor?.start()
+                startFocusClickMonitor()
+            }
+            else {
+                dragMonitor?.stop()
+                stopFocusClickMonitor()
+                if !groups.isEmpty { report("Se ha retirado el permiso de Accesibilidad. Actívalo de nuevo para recuperar las ventanas agrupadas.") }
+            }
+        }
+        guard trusted else { return }
+        if !monitoringEnabled { presentation.hideHighlight() }
+        // Keep synchronous health queries out of drag/resize tracking entirely.
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        for group in groups {
+            group.windows.removeAll { !accessibility.isAlive($0) }
+            guard !group.windows.isEmpty else { removeFrame(group); continue }
+            if group.selected == nil, let first = group.windows.first { select(first, in: group) }
+            controllers[group.id]?.followSelectedWindow()
+        }
+    }
+
+    private enum Destination {
+        case window(ManagedWindow)
+        case group(Ventanica, CGRect)
+        var frame: CGRect {
+            switch self { case .window(let window): window.originalFrame; case .group(_, let frame): frame }
+        }
+        var adding: Bool { if case .group = self { true } else { false } }
+    }
+
+    private func destination(for source: ManagedWindow, at point: CGPoint) -> Destination? {
+        guard let hitID = accessibility.topWindowID(at: point, excluding: source.id) else { return nil }
+        // The header is a real window too. Never group through an unrelated window
+        // covering a frame, or through our own dashboard.
+        for group in groups {
+            if let window = controllers[group.id]?.window, window.windowNumber == Int(hitID), !window.isMiniaturized {
+                return .group(group, controllers[group.id]?.groupFrame ?? window.frame)
+            }
+        }
+        let visible = accessibility.visibleWindows(at: point, excluding: source.id, firstOnly: true)
+        if let target = visible.first, target.id == hitID {
+            if let existing = group(containing: target), let frame = controllers[existing.id]?.groupFrame {
+                return .group(existing, frame)
+            }
+            return .window(target)
+        }
+        return nil
+    }
+
+    private func hover(_ source: ManagedWindow?, at point: CGPoint) {
+        guard monitoringEnabled, let source, let destination = destination(for: source, at: point) else {
+            presentation.hideHighlight()
+            return
+        }
+        presentation.showHighlight(frame: destination.frame, adding: destination.adding)
+    }
+
+    private func drop(_ source: ManagedWindow, at point: CGPoint) {
+        guard let destination = destination(for: source, at: point) else { return }
+        presentation.dismiss()
+        switch destination {
+        case .window(let target):
+            create([target, source])
+        case .group(let group, _):
+            add(source, to: group)
+        }
+    }
+
+    private func validate(_ windows: [ManagedWindow]) -> Bool {
+        guard accessibility.isTrusted else { requestAccess(); return false }
+        guard windows.allSatisfy({ accessibility.isAlive($0) && accessibility.canManage($0) }) else {
+            report("Una de las ventanas no permite moverse o redimensionarse. Usa ventanas normales, fuera de pantalla completa, y cierra sus diálogos.")
+            return false
+        }
+        return true
+    }
+
+    private func create(_ windows: [ManagedWindow], name: String? = nil, activating: Bool = true) {
+        guard windows.count >= 2, windows.allSatisfy({ group(containing: $0) == nil }), validate(windows) else { return }
+        let initial = WindowGeometry.enclosing(windows[0].originalFrame)
+        let screens = NSScreen.screens
+        let screen = WindowGeometry.screenIndex(for: windows[0].originalFrame, in: screens.map(\.frame)).map { screens[$0] }
+        let frame = screen.map { WindowGeometry.clamped(initial, to: $0.visibleFrame) } ?? initial
+        let content = WindowGeometry.content(in: frame)
+        for member in windows {
+            guard accessibility.setFrame(content, member) else {
+                let failures = windows.filter { !accessibility.restore($0) }
+                recoveryWindows.append(contentsOf: failures)
+                report(failures.isEmpty ? "Esta app no ha aceptado la agrupación. Se han restaurado las ventanas." : "No se ha podido completar la agrupación ni restaurar todas las ventanas. Comprueba Accesibilidad.")
+                return
+            }
+        }
+        counter += 1
+        let group = Ventanica(windows: windows, name: name ?? "Ventanica \(counter)")
+        let controller = VentanicaWindowController(group: group, frame: frame, store: self)
+        groups.append(group)
+        controllers[group.id] = controller
+        controller.present(activating: activating)
+    }
+
+    private func addWithoutActivating(_ member: ManagedWindow, to group: Ventanica) {
+        guard let controller = controllers[group.id], self.group(containing: member) == nil,
+              validate([member]) else { return }
+        controller.pauseSynchronization()
+        defer { controller.resumeSynchronization() }
+        guard accessibility.setFrame(WindowGeometry.content(in: controller.groupFrame), member) else {
+            if !accessibility.restore(member) { recoveryWindows.append(member) }
+            report("No se ha podido añadir la ventana de \(member.appName). Comprueba que la app responde.")
+            return
+        }
+        group.windows.append(member)
+        controller.reconcileMembership()
+    }
+
+    private func add(_ member: ManagedWindow, to group: Ventanica) {
+        guard groups.contains(where: { $0.id == group.id }), self.group(containing: member) == nil, validate([member]) else { return }
+        group.windows.append(member)
+        select(member, in: group)
+        if group.selectedID != member.id {
+            group.windows.removeAll { $0.id == member.id }
+            if !accessibility.restore(member) { recoveryWindows.append(member) }
+        }
+    }
+}
