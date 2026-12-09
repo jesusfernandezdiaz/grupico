@@ -217,8 +217,9 @@ final class WorkspaceStore {
         if !monitoringEnabled { presentation.hideHighlight() }
         // Keep synchronous health queries out of drag/resize tracking entirely.
         guard NSEvent.pressedMouseButtons == 0 else { return }
+        let closedWindows = accessibility.confirmedClosedWindows(groups.flatMap(\.windows))
         for group in groups {
-            group.windows.removeAll { !accessibility.isAlive($0) }
+            group.windows.removeAll { closedWindows.contains($0.id) }
             guard !group.windows.isEmpty else { removeFrame(group); continue }
             if group.selected == nil, let first = group.windows.first { select(first, in: group) }
             controllers[group.id]?.followSelectedWindow()
