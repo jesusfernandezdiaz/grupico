@@ -25,3 +25,8 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   "$ROOT_DIR/tests/LiveSynchronizationChecks.swift" \
   -o "$ROOT_DIR/build/tests/LiveSynchronizationChecks"
 "$ROOT_DIR/build/tests/LiveSynchronizationChecks"
+xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
+  "$ROOT_DIR/grupico/grupico/Services/TabShortcutMonitor.swift" \
+  "$ROOT_DIR/tests/TabShortcutChecks.swift" \
+  -o "$ROOT_DIR/build/tests/TabShortcutChecks"
+"$ROOT_DIR/build/tests/TabShortcutChecks"

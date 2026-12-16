@@ -22,7 +22,7 @@ En el primer arranque, pulsa **Activar Accesibilidad** y habilita Grupico en **A
 
 Al maximizar o redimensionar una ventana, el grupo reserva 28 puntos de cabecera sin separación dentro del área útil de su monitor, respetando la barra de menús y el Dock. Si hace falta, reduce también la altura de las ventanas para que el conjunto quepa por arriba y por abajo. Durante el gesto se sigue la ventana activa; la corrección de esa ventana se aplica cuando termina el movimiento o la animación. Las otras ventanas adoptan el mismo marco ajustado.
 
-La app arranca sin agrupar ventanas, también cuando se activa el permiso de Accesibilidad.
+Pulsa **⌘1** a **⌘9** para seleccionar una pestaña del grupo activo de izquierda a derecha. Estos atajos tienen prioridad sobre los de la app solo si existe la pestaña correspondiente. También funcionan con el teclado numérico.
 
 **Juntar ventanas automáticamente** está activado por defecto y recuerda la elección al reiniciar. Al iniciar Grupico, activar el ajuste o conceder Accesibilidad, agrupa una vez las ventanas compatibles que ya están abiertas en el escritorio actual. Al abrir una segunda ventana compatible de una app, Grupico reúne sus ventanas en el escritorio actual. Si ya hay un grupo de esa app, añade la nueva pestaña. Utiliza notificaciones de Accesibilidad y no hace búsquedas periódicas. Desactivar la opción mantiene los grupos existentes.
 

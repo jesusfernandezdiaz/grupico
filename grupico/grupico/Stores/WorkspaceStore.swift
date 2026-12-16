@@ -7,6 +7,7 @@ final class WorkspaceStore {
     var groups: [Ventanica] = []
     var hasAccess = false
     var monitoringEnabled = true
+    private let shortcuts = TabShortcutMonitor()
     private let creationMonitor = WindowCreationMonitor()
     var autoGroupWindows = UserDefaults.standard.object(forKey: "autoGroupWindows") as? Bool ?? true {
         didSet {
@@ -209,6 +210,7 @@ final class WorkspaceStore {
         dissolveAll()
         recoverWindows()
         guard groups.isEmpty, recoveryWindows.isEmpty else { return false }
+        shortcuts.stop()
         creationMonitor.stop()
         timer?.invalidate()
         timer = nil
@@ -222,6 +224,23 @@ final class WorkspaceStore {
         colorPicker.dismiss(for: group)
         controllers.removeValue(forKey: group.id)?.closeFrame()
         groups.removeAll { $0.id == group.id }
+        if groups.isEmpty { shortcuts.stop() }
+    }
+
+    private func updateShortcuts() {
+        guard hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
+        shortcuts.start { [weak self] index in
+            guard let self, self.hasAccess, self.draggedTab == nil, NSEvent.pressedMouseButtons == 0,
+                  NSApp.modalWindow == nil, !NSApp.isActive else { return false }
+            // Resolve the actual focused window, including apps with windows in
+            // several groups. requestSelection defers activation until after the tap.
+            let candidates = self.groups.filter { $0.windows.indices.contains(index) }
+            guard let focused = self.accessibility.focusedWindow(in: candidates.flatMap(\.windows)),
+                  let group = self.group(containing: focused),
+                  let controller = self.controllers[group.id] else { return false }
+            controller.requestSelection(group.windows[index].id)
+            return true
+        }
     }
 
     private func startFocusClickMonitor() {
@@ -248,6 +267,7 @@ final class WorkspaceStore {
         let trusted = accessibility.isTrusted
         if trusted != hasAccess {
             hasAccess = trusted
+            updateShortcuts()
             updateCreationMonitor()
             if trusted {
                 dragMonitor?.start()
@@ -353,6 +373,7 @@ final class WorkspaceStore {
         let controller = VentanicaWindowController(group: group, frame: frame, store: self)
         groups.append(group)
         controllers[group.id] = controller
+        updateShortcuts()
         controller.present(activating: activating)
     }
 
