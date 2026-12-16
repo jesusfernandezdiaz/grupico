@@ -35,18 +35,17 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     private var contentFrame: CGRect {
         guard let window else { return .zero }
-        return WindowGeometry.contentFrame(below: window.frame, height: contentHeight, style: group.style)
+        return WindowGeometry.contentFrame(below: window.frame, height: contentHeight)
     }
 
-    var groupFrame: CGRect { WindowGeometry.enclosing(contentFrame, style: group.style) }
+    var groupFrame: CGRect { WindowGeometry.enclosing(contentFrame) }
 
     init(group: Ventanica, frame: CGRect, store: WorkspaceStore) {
         self.group = group
         self.store = store
-        group.style = store.style
-        let content = Self.fittedContentFrame(WindowGeometry.content(in: frame, style: group.style), style: group.style)
+        let content = Self.fittedContentFrame(WindowGeometry.content(in: frame))
         contentHeight = content.height
-        let headerFrame = WindowGeometry.headerFrame(above: content, style: group.style)
+        let headerFrame = WindowGeometry.headerFrame(above: content)
         let window = VentanicaPanel(contentRect: headerFrame,
                                     styleMask: VentanicaPanel.frameStyle,
                                     backing: .buffered, defer: false)
@@ -68,7 +67,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         window.animationBehavior = .none
         window.tabbingMode = .disallowed
         window.delegate = self
-        window.installContent(VentanicaFrameView(group: group, store: store), style: group.style)
+        window.installContent(VentanicaFrameView(group: group, store: store))
 
         observation.geometryChanged = { [weak self] id in self?.nativeGeometryChanged(id) }
         observation.focusChanged = { [weak self] _ in self?.scheduleFocusReconciliation() }
@@ -90,23 +89,6 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             reconcileMembership()
             submitLayout()
         }
-    }
-
-    func applyStyle(_ style: VentanicaStyle) {
-        guard let panel, let store, group.style != style else { return }
-        let previousContent = contentFrame
-        pauseSynchronization()
-        group.style = style
-        changingFrame = true
-        // Release the old fixed height before installing the other style.
-        panel.minSize = .zero
-        panel.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        panel.setFrame(WindowGeometry.headerFrame(above: previousContent, style: style), display: false)
-        panel.installContent(VentanicaFrameView(group: group, store: store), style: style)
-        changingFrame = false
-        positionHeader(above: previousContent)
-        resumeSynchronization()
-        panel.showHeader(behind: group.selectedID)
     }
 
     func requestSelection(_ id: CGWindowID) {
@@ -411,7 +393,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         nativeGeometryPending = false
         guard let actual = store.accessibility.windowServerFrame(selected),
               differsFromContent(actual) else { return }
-        if actual == unfittableNativeFrame, !differsFromContent(Self.fittedContentFrame(actual, style: group.style)) { return }
+        if actual == unfittableNativeFrame, !differsFromContent(Self.fittedContentFrame(actual)) { return }
         unfittableNativeFrame = nil
         layoutRevision += 1
         followingNativeWindow = true
@@ -444,24 +426,24 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     private func positionHeader(above actual: CGRect) {
         guard let window else { return }
-        let fitted = Self.fittedContentFrame(actual, style: group.style)
+        let fitted = Self.fittedContentFrame(actual)
         changingFrame = true
         contentHeight = fitted.height
-        window.setFrame(WindowGeometry.headerFrame(above: fitted, style: group.style), display: true)
+        window.setFrame(WindowGeometry.headerFrame(above: fitted), display: true)
         changingFrame = false
     }
 
-    private static func fittedContentFrame(_ actual: CGRect, style: VentanicaStyle) -> CGRect {
+    private static func fittedContentFrame(_ actual: CGRect) -> CGRect {
         let screens = NSScreen.screens
         guard let index = WindowGeometry.screenIndex(for: actual, in: screens.map(\.frame)) else { return actual }
-        return WindowGeometry.fittingContent(actual, to: screens[index].visibleFrame, style: style)
+        return WindowGeometry.fittingContent(actual, to: screens[index].visibleFrame)
     }
 
     // Only reconcile app-enforced minimum sizes after interaction has settled.
     // Doing this after every AX write used stale bounds and undid live resizing.
     private func fitFrame(to actual: CGRect) {
         guard let window, !window.inLiveResize else { return }
-        let fitted = Self.fittedContentFrame(actual, style: group.style)
+        let fitted = Self.fittedContentFrame(actual)
         // If an app refuses a smaller size, keep the fitted header in view
         // without repeatedly resubmitting the same impossible size request.
         guard differsFromContent(fitted) else {
@@ -491,7 +473,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         if store.accessibility.isMinimized(member) { window.miniaturize(nil); return }
         guard let actual = store.accessibility.frame(member.element) else { return }
         let target = contentFrame
-        let fitted = Self.fittedContentFrame(actual, style: group.style)
+        let fitted = Self.fittedContentFrame(actual)
         if actual == unfittableNativeFrame, !differsFromContent(fitted) { return }
         if abs(target.minX - actual.minX) > 2 || abs(target.minY - actual.minY) > 2
             || abs(target.width - actual.width) > 2 || abs(target.height - actual.height) > 2

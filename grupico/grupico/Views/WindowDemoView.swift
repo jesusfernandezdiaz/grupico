@@ -3,14 +3,13 @@ import SwiftUI
 struct WindowDemoView: View {
     var body: some View {
         VStack(spacing: WindowGeometry.headerGap) {
-            HStack(spacing: 10) {
-                demoTab("Safari", icon: "safari", selected: true)
+            HStack(spacing: -10) {
+                demoTab("Safari", icon: "safari", selected: true).zIndex(1)
                 demoTab("Notas", icon: "note.text", selected: false)
                 demoTab("Finder", icon: "folder", selected: false)
                 Spacer()
                 Text("⌃").font(.title3).foregroundStyle(.secondary)
-            }.padding(12)
-                .background(.regularMaterial, in: Capsule(style: .circular))
+            }.padding(.horizontal, 24)
             VStack(spacing: 14) {
                 Image(systemName: "rectangle.on.rectangle.angled")
                     .font(.system(size: 32, weight: .light)).foregroundStyle(.tint)
@@ -30,8 +29,8 @@ struct WindowDemoView: View {
 
     private func demoTab(_ name: String, icon: String, selected: Bool) -> some View {
         Label(name, systemImage: icon).font(.system(size: 12, weight: selected ? .semibold : .regular))
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(selected ? AnyShapeStyle(.background) : AnyShapeStyle(.clear), in: Capsule(style: .circular))
+            .padding(.horizontal, 16).frame(height: WindowGeometry.header)
+            .modifier(TabAppearance(selected: selected, tint: nil))
             .foregroundStyle(selected ? .primary : .secondary)
     }
 }

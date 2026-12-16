@@ -160,7 +160,7 @@ final class NativeTabStripView: NSView {
 
     private func relayout(animated: Bool) {
         let cells = orderedCells
-        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth, spacing: group.style.tabSpacing, leadingInset: group.style.tabInset)
+        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth, spacing: -10, leadingInset: 24)
         layoutFrames = plan.tabs
         document.setFrameSize(NSSize(width: max(scrollView.contentSize.width, plan.width), height: 28))
         NSAnimationContext.runAnimationGroup { context in
@@ -206,7 +206,7 @@ final class NativeTabCell: NSView {
     var isLifted = false { didSet { needsDisplay = true } }
     var preferredWidth: CGFloat {
         let text = member.tabName as NSString
-        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + (strip?.group.style == .pills ? 66 : 82)))
+        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + (strip?.82)))
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -249,9 +249,7 @@ final class NativeTabCell: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        let inside = strip?.group.style == .pills
-            ? Capsule().path(in: bounds).contains(local)
-            : BrowserTabShape().path(in: bounds).contains(local)
+        let inside = BrowserTabShape().path(in: bounds).contains(local)
         guard inside else { return nil }
         // Keep the native close button and SwiftUI context menu interactive.
         if NSApp.currentEvent?.type == .rightMouseDown || local.x > bounds.maxX - 40 {

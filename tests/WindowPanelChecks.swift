@@ -27,7 +27,7 @@ enum WindowPanelChecks {
             panel.isReleasedWhenClosed = false
             panel.isFloatingPanel = false
             panel.hidesOnDeactivate = false
-            panel.installContent(WindowFrameSurface(tint: nil))
+            panel.installContent(Color.clear)
             var failures: [String] = []
             if !(panel.contentView is HeaderContentView) || panel.ignoresMouseEvents {
                 failures.append("header has no native painted mouse surface")
@@ -134,27 +134,6 @@ enum WindowPanelChecks {
             panel.setFrame(widened, display: true)
             if panel.frame.width != widened.width { failures.append("header width cannot change") }
             checkHeader("width change expanded the header over the app")
-            // Reinstalling the pill header must restore the native material and
-            // fixed height, then switching back must remove that full-width surface.
-            for style in [VentanicaStyle.pills, .tabs] {
-                panel.minSize = .zero
-                panel.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-                let styledFrame = WindowGeometry.headerFrame(above: member.frame, style: style)
-                panel.setFrame(styledFrame, display: false)
-                panel.installContent(Color.clear, style: style)
-                if panel.frame != styledFrame || panel.minSize.height != style.headerHeight
-                    || panel.maxSize.height != style.headerHeight {
-                    failures.append("style change did not update the fixed header geometry")
-                }
-                if let surface = panel.contentView as? HeaderContentView,
-                   surface.showsHeader != (style == .pills) {
-                    failures.append("style change did not update the header background")
-                }
-                if #available(macOS 26.0, *) {
-                    let hasGlass = panel.contentView?.subviews.first is NSGlassEffectView
-                    if hasGlass != (style == .pills) { failures.append("style change did not update the glass surface") }
-                }
-            }
             panel.close()
             member.close()
             let result = failures.isEmpty ? "PASS: header-only geometry, click delivery, focus and width resizing" : "FAIL: " + failures.joined(separator: "; ")

@@ -32,17 +32,15 @@ enum WindowGeometryChecks {
         // Both styles must round-trip the same app frame and remain on screen.
         let appFrame = CGRect(x: 100, y: 200, width: 800, height: 500)
         let usable = CGRect(x: 0, y: 0, width: 1200, height: 900)
-        for style in VentanicaStyle.allCases {
-            let whole = WindowGeometry.enclosing(appFrame, style: style)
-            precondition(WindowGeometry.content(in: whole, style: style) == appFrame)
-            let header = WindowGeometry.headerFrame(above: appFrame, style: style)
-            precondition(header.height == (style == .tabs ? 28 : 40))
-            precondition(header.minY - appFrame.maxY == (style == .tabs ? 0 : 10))
-            precondition(WindowGeometry.contentFrame(below: header, height: appFrame.height, style: style) == appFrame)
-            let fitted = WindowGeometry.fittingContent(usable, to: usable, style: style)
-            precondition(WindowGeometry.enclosing(fitted, style: style) == usable)
-            precondition(WindowGeometry.fittingContent(fitted, to: usable, style: style) == fitted)
-        }
+        let whole = WindowGeometry.enclosing(appFrame)
+        precondition(WindowGeometry.content(in: whole) == appFrame)
+        let tabHeader = WindowGeometry.headerFrame(above: appFrame)
+        precondition(tabHeader.height == 28)
+        precondition(tabHeader.minY - appFrame.maxY == 0)
+        precondition(WindowGeometry.contentFrame(below: tabHeader, height: appFrame.height) == appFrame)
+        let fittedContent = WindowGeometry.fittingContent(usable, to: usable)
+        precondition(WindowGeometry.enclosing(fittedContent) == usable)
+        precondition(WindowGeometry.fittingContent(fittedContent, to: usable) == fittedContent)
 
         let start = CGRect(x: 200, y: 300, width: 800, height: 600)
         precondition(!WindowGeometry.moved(start, to: start.offsetBy(dx: 2, dy: 1)), "A click must not propose grouping")

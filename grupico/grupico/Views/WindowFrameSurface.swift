@@ -1,26 +1,5 @@
 import SwiftUI
 
-struct WindowFrameSurface: View {
-    let tint: Color?
-
-    var body: some View {
-        Group {
-            if #available(macOS 26.0, *) {
-                Color.clear
-            } else {
-                Capsule(style: .circular)
-                    .fill(.regularMaterial)
-                    .overlay {
-                        if let tint {
-                            Capsule(style: .circular).fill(tint.opacity(0.18))
-                        }
-                    }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 /// Rounded browser tab: a flat base, sloping sides and soft top corners.
 struct BrowserTabShape: Shape {
     func path(in rect: CGRect) -> Path {
@@ -49,38 +28,22 @@ struct BrowserTabShape: Shape {
 struct TabAppearance: ViewModifier {
     let selected: Bool
     let tint: Color?
-    var style: VentanicaStyle = .tabs
 
     func body(content: Content) -> some View {
-        if style == .pills {
-            content
-                .background {
-                    Capsule().fill(selected ? AnyShapeStyle(.background.opacity(0.85)) : AnyShapeStyle(.primary.opacity(0.04)))
-                        .overlay {
-                            if let tint { Capsule().fill(tint.opacity(selected ? 0.24 : 0.12)) }
+        content
+            .background {
+                BrowserTabShape()
+                    .fill(.regularMaterial)
+                    .overlay {
+                        BrowserTabShape().fill(selected ? Color(nsColor: .windowBackgroundColor).opacity(0.9)
+                                                       : Color.primary.opacity(0.08))
+                    }
+                    .overlay {
+                        if let tint {
+                            BrowserTabShape().fill(tint.opacity(selected ? 0.24 : 0.12))
                         }
-                }
-                .overlay {
-                    Capsule().strokeBorder(tint?.opacity(selected ? 0.65 : 0.25)
-                                           ?? .primary.opacity(selected ? 0.12 : 0.04))
-                }
-                .contentShape(Capsule())
-        } else {
-            content
-                .background {
-                    BrowserTabShape()
-                        .fill(.regularMaterial)
-                        .overlay {
-                            BrowserTabShape().fill(selected ? Color(nsColor: .windowBackgroundColor).opacity(0.9)
-                                                           : Color.primary.opacity(0.08))
-                        }
-                        .overlay {
-                            if let tint {
-                                BrowserTabShape().fill(tint.opacity(selected ? 0.24 : 0.12))
-                            }
-                        }
-                }
-                .contentShape(BrowserTabShape())
-        }
+                    }
+            }
+            .contentShape(BrowserTabShape())
     }
 }

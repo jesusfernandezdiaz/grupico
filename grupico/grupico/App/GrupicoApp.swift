@@ -16,7 +16,6 @@ struct GrupicoApp: App {
         .commands {
             CommandGroup(replacing: .newItem) { }
             CommandMenu("Grupico") {
-                StyleMenu(store: store)
                 Toggle("Detectar Control + arrastrar", isOn: $store.monitoringEnabled)
                 Button("Separar todos los grupos") { store.dissolveAll() }.disabled(store.groups.isEmpty)
             }
@@ -57,26 +56,9 @@ private struct StatusMenu: View {
         Button("Agrupar apps en grupos") { store.groupAppsInGrupico() }
             .disabled(!store.hasAccess || store.isGroupingApps)
         Toggle("Detectar Control + arrastrar", isOn: Bindable(store).monitoringEnabled)
-        StyleMenu(store: store)
         ForEach(store.groups) { group in Button(group.name) { store.show(group) } }
         Divider()
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
         Button("Salir de Grupico") { NSApp.terminate(nil) }.keyboardShortcut("q")
-    }
-}
-
-private struct StyleMenu: View {
-    let store: WorkspaceStore
-
-    var body: some View {
-        Menu("Estilo de grupo") {
-            Picker("Estilo", selection: Bindable(store).style) {
-                ForEach(VentanicaStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
     }
 }

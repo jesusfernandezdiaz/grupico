@@ -5,14 +5,6 @@ import Observation
 final class WorkspaceStore {
     let accessibility = AccessibilityService()
     var groups: [Ventanica] = []
-    var style = VentanicaStyle(rawValue: UserDefaults.standard.string(forKey: "ventanicaStyle") ?? "") ?? .tabs {
-        didSet {
-            guard style != oldValue else { return }
-            UserDefaults.standard.set(style.rawValue, forKey: "ventanicaStyle")
-            tabDragging.cancel()
-            for controller in controllers.values { controller.applyStyle(style) }
-        }
-    }
     var hasAccess = false
     var monitoringEnabled = true
     var message: String?
@@ -284,11 +276,11 @@ final class WorkspaceStore {
 
     private func create(_ windows: [ManagedWindow], name: String? = nil, activating: Bool = true) {
         guard windows.count >= 2, windows.allSatisfy({ group(containing: $0) == nil }), validate(windows) else { return }
-        let initial = WindowGeometry.enclosing(windows[0].originalFrame, style: style)
+        let initial = WindowGeometry.enclosing(windows[0].originalFrame)
         let screens = NSScreen.screens
         let screen = WindowGeometry.screenIndex(for: windows[0].originalFrame, in: screens.map(\.frame)).map { screens[$0] }
         let frame = screen.map { WindowGeometry.clamped(initial, to: $0.visibleFrame) } ?? initial
-        let content = WindowGeometry.content(in: frame, style: style)
+        let content = WindowGeometry.content(in: frame)
         for member in windows {
             guard accessibility.setFrame(content, member) else {
                 let failures = windows.filter { !accessibility.restore($0) }
@@ -310,7 +302,7 @@ final class WorkspaceStore {
               validate([member]) else { return }
         controller.pauseSynchronization()
         defer { controller.resumeSynchronization() }
-        guard accessibility.setFrame(WindowGeometry.content(in: controller.groupFrame, style: group.style), member) else {
+        guard accessibility.setFrame(WindowGeometry.content(in: controller.groupFrame), member) else {
             if !accessibility.restore(member) { recoveryWindows.append(member) }
             report("No se ha podido añadir la ventana de \(member.appName). Comprueba que la app responde.")
             return

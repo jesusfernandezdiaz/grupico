@@ -27,9 +27,6 @@ enum TabStripLayoutChecks {
             }
         }
 
-        let pills = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 0, spacing: 5, leadingInset: 0)
-        precondition(pills.tabs.map(\.minX) == [0, 105, 270])
-        precondition(pills.width == 366)
 
         let open = TabStripLayout.frames(widths: widths, gapIndex: 2, gapWidth: 120)
         precondition(TabStripLayout.insertionIndex(centerX: 330, frames: open.tabs, current: 2) == 2)
