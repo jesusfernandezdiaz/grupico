@@ -463,6 +463,17 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         // Retry focus reconciliation for apps that don't publish AX focus events,
         // and release observers when the health poll removes a closed window.
         observation.setWindows(group.windows)
+        // Restoring an app via the Dock does not restore our separate panel.
+        // Check before the pause guard because minimizing stops synchronization.
+        if let panel, panel.isMiniaturized, !closing, let store,
+           let focused = store.accessibility.focusedWindow(in: group.windows),
+           minimizedWithFrame.contains(focused.id),
+           !store.accessibility.isMinimized(focused),
+           store.accessibility.windowServerFrame(focused) != nil {
+            group.selectedID = focused.id
+            panel.deminiaturize(nil)
+            return
+        }
         scheduleFocusReconciliation()
         // The slow health poll must not fight pending layouts or live gestures.
         guard !changingFrame, !closing, !synchronizationPaused, !followingNativeWindow, !headerInteraction, !needsSettlement,
@@ -530,6 +541,6 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             _ = store?.accessibility.ensureVisible(member)
         }
         minimizedWithFrame = []
-        select(group.selectedID)
+        if !select(group.selectedID) { resumeSynchronization() }
     }
 }

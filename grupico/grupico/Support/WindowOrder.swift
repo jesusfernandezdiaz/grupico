@@ -19,3 +19,21 @@ enum WindowOrder {
         return frontToBack[index + 1] == frame
     }
 }
+
+// A missing window can be a transient result during a Space or session change.
+// Count consecutive polls, not elapsed time across sleep or a stalled process.
+struct WindowClosureTracker<ID: Hashable> {
+    private var misses: [ID: Int] = [:]
+
+    mutating func confirmed(missing: Set<ID>) -> Set<ID> {
+        var next: [ID: Int] = [:]
+        var closed = Set<ID>()
+        for id in missing {
+            let count = (misses[id] ?? 0) + 1
+            if count >= 4 { closed.insert(id) }
+            else { next[id] = count }
+        }
+        misses = next
+        return closed
+    }
+}

@@ -78,25 +78,22 @@ final class AccessibilityService {
         return AXUIElementCopyAttributeValue(window.element, kAXRoleAttribute as CFString, &result) != .invalidUIElement
     }
 
-    func confirmedClosedWindows(_ windows: [ManagedWindow]) -> Set<CGWindowID> {
+    func missingWindows(_ windows: [ManagedWindow]) -> Set<CGWindowID> {
         let unreachable = windows.filter { !isAlive($0) }
-        guard !unreachable.isEmpty else { return [] }
-
-        // Include hidden, minimized and off-Space windows when checking the
-        // WindowServer identity. An invalid AX reference alone is insufficient.
-        let ids = unreachable.map { NSNumber(value: $0.id) }
-        let descriptions = CGWindowListCreateDescriptionFromArray(ids as CFArray) as? [[String: Any]]
-        return Set(unreachable.compactMap { window in
-            if NSRunningApplication(processIdentifier: window.pid)?.isTerminated == true {
-                return window.id
-            }
-            guard let descriptions else { return nil }
-            let stillExists = descriptions.contains {
+        // Include hidden, minimized and off-Space windows. Read actual numeric
+        // IDs from WindowServer, without bridging IDs to CFArray object pointers.
+        guard !unreachable.isEmpty,
+              let entries = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]],
+              !entries.isEmpty else { return [] }
+        var missing = Set<CGWindowID>()
+        for window in unreachable {
+            let exists = entries.contains {
                 $0[kCGWindowNumber as String] as? CGWindowID == window.id &&
                 $0[kCGWindowOwnerPID as String] as? pid_t == window.pid
             }
-            return stillExists ? nil : window.id
-        })
+            if !exists { missing.insert(window.id) }
+        }
+        return missing
     }
 
     func canManage(_ window: ManagedWindow) -> Bool {

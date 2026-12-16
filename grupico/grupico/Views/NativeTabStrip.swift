@@ -206,7 +206,7 @@ final class NativeTabCell: NSView {
     var isLifted = false { didSet { needsDisplay = true } }
     var preferredWidth: CGFloat {
         let text = member.tabName as NSString
-        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + (strip?.82)))
+        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 82))
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }

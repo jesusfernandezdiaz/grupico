@@ -11,6 +11,13 @@ private final class Results: @unchecked Sendable {
 @main
 enum LiveSynchronizationChecks {
     static func main() {
+        var tracker = WindowClosureTracker<Int>()
+        for _ in 0..<3 { precondition(tracker.confirmed(missing: [1, 2]).isEmpty) }
+        precondition(tracker.confirmed(missing: []).isEmpty)
+        for _ in 0..<3 { precondition(tracker.confirmed(missing: [1, 2]).isEmpty) }
+        precondition(tracker.confirmed(missing: [2]) == [2])
+        precondition(tracker.confirmed(missing: [1]).isEmpty)
+
         let initial = CGRect(x: 100, y: 200, width: 800, height: 600)
         let moving = WindowLayoutChanges(from: initial, to: initial.offsetBy(dx: 20, dy: 15))
         precondition(moving.moves && !moving.resizes, "Dragging must not send AX size writes")

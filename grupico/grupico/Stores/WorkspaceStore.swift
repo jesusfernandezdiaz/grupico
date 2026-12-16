@@ -15,6 +15,7 @@ final class WorkspaceStore {
     private(set) var isGroupingApps = false
     private var controllers: [UUID: VentanicaWindowController] = [:]
     private var timer: Timer?
+    private var closureTracker = WindowClosureTracker<CGWindowID>()
     private var counter = 0
     private let presentation = DropPresentation()
     private let colorPicker = VentanicaColorPicker()
@@ -200,6 +201,7 @@ final class WorkspaceStore {
                 startFocusClickMonitor()
             }
             else {
+                closureTracker = WindowClosureTracker<CGWindowID>()
                 dragMonitor?.stop()
                 stopFocusClickMonitor()
                 if !groups.isEmpty { report("Se ha retirado el permiso de Accesibilidad. Actívalo de nuevo para recuperar las ventanas agrupadas.") }
@@ -209,7 +211,8 @@ final class WorkspaceStore {
         if !monitoringEnabled { presentation.hideHighlight() }
         // Keep synchronous health queries out of drag/resize tracking entirely.
         guard NSEvent.pressedMouseButtons == 0 else { return }
-        let closedWindows = accessibility.confirmedClosedWindows(groups.flatMap(\.windows))
+        let missing = accessibility.missingWindows(groups.flatMap(\.windows))
+        let closedWindows = closureTracker.confirmed(missing: missing)
         for group in groups {
             group.windows.removeAll { closedWindows.contains($0.id) }
             guard !group.windows.isEmpty else { removeFrame(group); continue }
