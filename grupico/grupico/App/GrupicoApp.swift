@@ -2,12 +2,12 @@ import AppKit
 import SwiftUI
 
 @main
-struct VentanicasApp: App {
+struct GrupicoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store = WorkspaceStore()
 
     var body: some Scene {
-        WindowGroup("Ventanicas", id: "main") {
+        WindowGroup("Grupico", id: "main") {
             ContentView(store: store)
                 .task { delegate.store = store; store.start() }
         }
@@ -15,13 +15,13 @@ struct VentanicasApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) { }
-            CommandMenu("Ventanicas") {
+            CommandMenu("Grupico") {
                 StyleMenu(store: store)
                 Toggle("Detectar Control + arrastrar", isOn: $store.monitoringEnabled)
-                Button("Separar todas las ventanicas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
+                Button("Separar todos los grupos") { store.dissolveAll() }.disabled(store.groups.isEmpty)
             }
         }
-        MenuBarExtra("Ventanicas", systemImage: "rectangle.on.rectangle") {
+        MenuBarExtra("Grupico", systemImage: "rectangle.on.rectangle") {
             StatusMenu(store: store)
         }
     }
@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard store?.prepareToQuit() != false else {
             let alert = NSAlert()
             alert.messageText = "Quedan ventanas por restaurar"
-            alert.informativeText = "Comprueba el permiso de Accesibilidad y que las apps respondan. Ventanicas seguirá abierta para que puedas recuperar las ventanas."
+            alert.informativeText = "Comprueba el permiso de Accesibilidad y que las apps respondan. Grupico seguirá abierto para que puedas recuperar las ventanas."
             alert.runModal()
             return .terminateCancel
         }
@@ -51,17 +51,17 @@ private struct StatusMenu: View {
     let store: WorkspaceStore
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("Abrir Ventanicas") { NSApp.activate(ignoringOtherApps: true); openWindow(id: "main") }
+        Button("Abrir Grupico") { NSApp.activate(ignoringOtherApps: true); openWindow(id: "main") }
         Divider()
         if !store.hasAccess { Button("Activar Accesibilidad…") { store.requestAccess() } }
-        Button("Agrupar apps en ventanicas") { store.groupAppsInVentanicas() }
+        Button("Agrupar apps en grupos") { store.groupAppsInGrupico() }
             .disabled(!store.hasAccess || store.isGroupingApps)
         Toggle("Detectar Control + arrastrar", isOn: Bindable(store).monitoringEnabled)
         StyleMenu(store: store)
         ForEach(store.groups) { group in Button(group.name) { store.show(group) } }
         Divider()
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
-        Button("Salir de Ventanicas") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button("Salir de Grupico") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }
 
@@ -69,7 +69,7 @@ private struct StyleMenu: View {
     let store: WorkspaceStore
 
     var body: some View {
-        Menu("Estilo de ventanica") {
+        Menu("Estilo de grupo") {
             Picker("Estilo", selection: Bindable(store).style) {
                 ForEach(VentanicaStyle.allCases) { style in
                     Text(style.title).tag(style)

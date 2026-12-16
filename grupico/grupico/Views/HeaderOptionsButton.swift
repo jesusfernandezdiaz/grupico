@@ -27,11 +27,11 @@ final class HeaderOptionsControl: NSButton {
         bezelStyle = .inline
         isBordered = false
         imagePosition = .imageOnly
-        image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Opciones de la ventanica")?
+        image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Opciones del grupo")?
             .withSymbolConfiguration(.init(pointSize: 18, weight: .regular))
         title = ""
-        toolTip = "Opciones de la ventanica"
-        setAccessibilityLabel("Opciones de la ventanica")
+        toolTip = "Opciones del grupo"
+        setAccessibilityLabel("Opciones del grupo")
         target = self
         action = #selector(showOptions)
     }
@@ -59,7 +59,7 @@ final class HeaderOptionsControl: NSButton {
 
     @objc private func showOptions() {
         guard let group else { return }
-        let menu = NSMenu(title: "Opciones de la ventanica")
+        let menu = NSMenu(title: "Opciones del grupo")
         menu.autoenablesItems = false
         let hint = NSMenuItem(title: "Control + arrastrar para añadir ventanas", action: nil, keyEquivalent: "")
         hint.isEnabled = false

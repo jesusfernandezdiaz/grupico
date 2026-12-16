@@ -5,12 +5,12 @@ BUNDLE="$ROOT_DIR/build/tests/WindowPanelChecks.app"
 RESULT="$ROOT_DIR/build/tests/panel-result.txt"
 mkdir -p "$BUNDLE/Contents/MacOS" "$ROOT_DIR/build/ModuleCache"
 xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
-  "$ROOT_DIR/ventanicas/ventanicas/Support/WindowOrder.swift" \
-  "$ROOT_DIR/ventanicas/ventanicas/Support/WindowGeometry.swift" \
-  "$ROOT_DIR/ventanicas/ventanicas/Support/FrameUpdateLoop.swift" \
-  "$ROOT_DIR/ventanicas/ventanicas/Services/VentanicaPanel.swift" \
-  "$ROOT_DIR/ventanicas/ventanicas/Views/HeaderDragRegion.swift" \
-  "$ROOT_DIR/ventanicas/ventanicas/Views/WindowFrameSurface.swift" \
+  "$ROOT_DIR/grupico/grupico/Support/WindowOrder.swift" \
+  "$ROOT_DIR/grupico/grupico/Support/WindowGeometry.swift" \
+  "$ROOT_DIR/grupico/grupico/Support/FrameUpdateLoop.swift" \
+  "$ROOT_DIR/grupico/grupico/Services/VentanicaPanel.swift" \
+  "$ROOT_DIR/grupico/grupico/Views/HeaderDragRegion.swift" \
+  "$ROOT_DIR/grupico/grupico/Views/WindowFrameSurface.swift" \
   "$ROOT_DIR/tests/WindowPanelChecks.swift" \
   -o "$BUNDLE/Contents/MacOS/WindowPanelChecks"
 cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'

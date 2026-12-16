@@ -25,7 +25,7 @@ struct WindowDemoView: View {
             .background(.background, in: RoundedRectangle(cornerRadius: 8))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Ejemplo de una ventanica con pestañas de Safari, Notas y Finder")
+        .accessibilityLabel("Ejemplo de un grupo con pestañas de Safari, Notas y Finder")
     }
 
     private func demoTab(_ name: String, icon: String, selected: Bool) -> some View {

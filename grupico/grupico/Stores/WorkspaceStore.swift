@@ -45,7 +45,7 @@ final class WorkspaceStore {
 
     func requestAccess() { accessibility.requestAccess() }
 
-    func groupAppsInVentanicas() {
+    func groupAppsInGrupico() {
         guard accessibility.isTrusted else { requestAccess(); return }
         guard !isGroupingApps else { return }
         isGroupingApps = true
@@ -298,7 +298,7 @@ final class WorkspaceStore {
             }
         }
         counter += 1
-        let group = Ventanica(windows: windows, name: name ?? "Ventanica \(counter)")
+        let group = Ventanica(windows: windows, name: name ?? "Grupico \(counter)")
         let controller = VentanicaWindowController(group: group, frame: frame, store: self)
         groups.append(group)
         controllers[group.id] = controller

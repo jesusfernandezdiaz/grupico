@@ -55,7 +55,7 @@ extension WorkspaceStore {
             controller(for: destination.id)?.resumeSynchronization()
         }
         guard let previousFrame = accessibility.frame(member.element) else {
-            report("La ventana de \(member.appName) no responde. La pestaña sigue en su ventanica de origen.")
+            report("La ventana de \(member.appName) no responde. La pestaña sigue en su grupo de origen.")
             return false
         }
         let wasMinimized = accessibility.isMinimized(member)
@@ -72,7 +72,7 @@ extension WorkspaceStore {
             destinationController.reconcileMembership()
             _ = accessibility.setFrame(previousFrame, member)
             if accessibility.isMinimized(member) != wasMinimized { _ = accessibility.setMinimized(wasMinimized, member) }
-            report("No se ha podido colocar la ventana en la ventanica de destino. La pestaña permanece en el origen.")
+            report("No se ha podido colocar la ventana en el grupo de destino. La pestaña permanece en el origen.")
             return false
         }
 

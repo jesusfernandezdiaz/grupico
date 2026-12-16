@@ -8,7 +8,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("VENTANICAS", systemImage: "rectangle.on.rectangle")
+                        Label("GRUPICO", systemImage: "rectangle.on.rectangle")
                             .font(.system(size: 11, weight: .bold, design: .rounded)).tracking(2).foregroundStyle(.secondary)
                         Text("Una cabecera.\nTodas tus ventanas.")
                             .font(.system(size: 34, weight: .semibold, design: .rounded))
@@ -32,7 +32,7 @@ struct ContentView: View {
                         Image(systemName: "hand.raised").font(.title2).foregroundStyle(.tint)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Un permiso para coordinar tus ventanas").font(.headline)
-                            Text("Activa Ventanicas en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad. Se detectará automáticamente.")
+                            Text("Activa Grupico en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad. Se detectará automáticamente.")
                                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
@@ -53,7 +53,7 @@ struct ContentView: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("Tus ventanicas").font(.headline)
+                        Text("Tus grupos").font(.headline)
                         Text("\(store.groups.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         Spacer()
                         Toggle("Detectar gesto", isOn: $store.monitoringEnabled).toggleStyle(.switch).controlSize(.small)
@@ -63,7 +63,7 @@ struct ContentView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "rectangle.stack.badge.plus").font(.title2).foregroundStyle(.tertiary)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Tu primera ventanica empieza con dos ventanas.").font(.callout)
+                                Text("Tu primer grupo empieza con dos ventanas.").font(.callout)
                                 Text("Abre dos apps y agrúpalas con Control + arrastrar.").font(.caption).foregroundStyle(.secondary)
                             }
                         }.padding(.vertical, 12)
