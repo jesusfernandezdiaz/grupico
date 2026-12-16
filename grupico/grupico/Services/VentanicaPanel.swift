@@ -5,7 +5,7 @@ import SwiftUI
 /// or mouse-catching surface behind or around the grouped apps.
 @MainActor
 class VentanicaPanel: NSPanel {
-    static let frameStyle: NSWindow.StyleMask = [.borderless, .miniaturizable, .resizable, .nonactivatingPanel]
+    static let frameStyle: NSWindow.StyleMask = [.borderless, .miniaturizable, .nonactivatingPanel]
     var interactionBegan: (() -> Void)?
     var activationRequested: (() -> Void)?
     private var isClosing = false
@@ -19,7 +19,6 @@ class VentanicaPanel: NSPanel {
         let hosting = FrameHostingView(rootView: content)
         hosting.wantsLayer = true
         hosting.sizingOptions = []
-        // Both styles use their exact panel geometry, without native titlebar insets.
         hosting.safeAreaRegions = []
         hosting.frame = NSRect(origin: .zero, size: frame.size)
         hosting.autoresizingMask = [.width, .height]
@@ -37,7 +36,7 @@ class VentanicaPanel: NSPanel {
         contentView = container
         ignoresMouseEvents = false
         invalidateShadow()
-        minSize = NSSize(width: 460, height: WindowGeometry.header)
+        minSize = NSSize(width: 1, height: WindowGeometry.header)
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: WindowGeometry.header)
         isMovable = true
         // HeaderDragView starts native dragging only outside tabs and menus.
@@ -56,11 +55,6 @@ class VentanicaPanel: NSPanel {
 
     func suppressActivationForMouseSequence() { suppressMouseActivation = true }
 
-    // Native controls publish their identity, rather than an asynchronously
-    // measured SwiftUI rect. Hit testing converts their current bounds live.
-    func registerHeaderControl(_ control: NSView) { headerDragView?.interactiveControls.add(control) }
-    func unregisterHeaderControl(_ control: NSView) { headerDragView?.interactiveControls.remove(control) }
-
     func showHeader(behind memberID: CGWindowID) {
         guard !isClosing, !isMiniaturized else { return }
         order(.below, relativeTo: Int(memberID))
@@ -74,6 +68,11 @@ class VentanicaPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            NSApp.preventWindowOrdering()
+            super.sendEvent(event)
+            return
+        }
         if event.type == .leftMouseDown {
             // Delaying ordering in the hit view only postpones the automatic
             // raise until mouse-up. Cancel it for the whole click sequence;

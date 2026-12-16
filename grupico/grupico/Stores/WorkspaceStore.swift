@@ -7,6 +7,14 @@ final class WorkspaceStore {
     var groups: [Ventanica] = []
     var hasAccess = false
     var monitoringEnabled = true
+    private let creationMonitor = WindowCreationMonitor()
+    var autoGroupWindows = UserDefaults.standard.object(forKey: "autoGroupWindows") as? Bool ?? true {
+        didSet {
+            guard oldValue != autoGroupWindows else { return }
+            UserDefaults.standard.set(autoGroupWindows, forKey: "autoGroupWindows")
+            updateCreationMonitor()
+        }
+    }
     var message: String?
     var draggedTab: TabDragPayload?
     @ObservationIgnored var lastTabDrop = Date.distantPast
@@ -38,8 +46,11 @@ final class WorkspaceStore {
 
     func requestAccess() { accessibility.requestAccess() }
 
-    func groupAppsInGrupico() {
-        guard accessibility.isTrusted else { requestAccess(); return }
+    func groupAppsInGrupico(automatic: Bool = false) {
+        guard accessibility.isTrusted else {
+            if !automatic { requestAccess() }
+            return
+        }
         guard !isGroupingApps else { return }
         isGroupingApps = true
         // Let the menu finish tracking before moving any windows. Take one
@@ -47,6 +58,7 @@ final class WorkspaceStore {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             defer { self.isGroupingApps = false }
+            guard !automatic || (self.autoGroupWindows && self.hasAccess) else { return }
             self.groupCurrentSpaceWindowsByApp()
         }
     }
@@ -60,20 +72,57 @@ final class WorkspaceStore {
         var visited: Set<pid_t> = []
         for window in windows where visited.insert(window.pid).inserted {
             guard let members = byApp[window.pid], members.count > 1 else { continue }
-            let available = members.filter { member in
-                group(containing: member) == nil && !recoveryWindows.contains { $0.isSame(as: member) }
+            groupAppWindows(members)
+        }
+    }
+
+    private func updateCreationMonitor() {
+        guard hasAccess, autoGroupWindows else {
+            creationMonitor.stop()
+            return
+        }
+        // Creation notifications do not include windows already open when
+        // monitoring starts. Queue one scan, then listen only for new windows.
+        groupAppsInGrupico(automatic: true)
+        creationMonitor.start { [weak self] pid, created, launched in
+            guard let self, self.hasAccess, self.autoGroupWindows else { return true }
+            guard self.draggedTab == nil, !self.isGroupingApps else { return false }
+            let members = self.accessibility.visibleWindows(forPID: pid).filter {
+                !$0.originallyMinimized && self.accessibility.canManage($0)
             }
-            guard !available.isEmpty else { continue }
-            // Reuse a same-app group on this Space. Mixed groups made manually
-            // keep their membership; rerunning the command never duplicates tabs.
-            let destination = members.compactMap { group(containing: $0) }.first { group in
-                group.windows.allSatisfy { $0.pid == window.pid }
+            // Ignore notifications for sheets, dialogs and other nonstandard windows.
+            let notified = created.compactMap { element in
+                members.first { CFEqual(element, $0.element) }
             }
-            if let destination {
-                for member in available { addWithoutActivating(member, to: destination) }
-            } else if available.count > 1 {
-                create(available, name: window.appName, activating: false)
+            let newMembers = launched && notified.isEmpty ? members : notified
+            guard !newMembers.isEmpty else { return false }
+            if members.count > 1 {
+                self.groupAppWindows(members, created: notified.isEmpty ? nil : notified)
             }
+            return launched || newMembers.count >= created.count
+        }
+    }
+
+    private func groupAppWindows(_ members: [ManagedWindow], created: [ManagedWindow]? = nil) {
+        guard let app = members.first else { return }
+        let available = members.filter { member in
+            group(containing: member) == nil && !recoveryWindows.contains { $0.isSame(as: member) }
+        }
+        guard let front = available.first else { return }
+        let createdIDs = created?.map(\.id) ?? []
+        let order = WindowGeometry.tabOrder(frontToBack: available.map(\.id), createdInOrder: createdIDs)
+        let byID = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
+        let ordered = order.compactMap { byID[$0] }
+        let additions = ordered.filter { created == nil || createdIDs.contains($0.id) }
+        guard !additions.isEmpty else { return }
+        // Preserve manual mixed groups and previously detached windows.
+        let destination = members.compactMap { group(containing: $0) }.first { group in
+            group.windows.allSatisfy { $0.pid == app.pid }
+        }
+        if let destination {
+            for member in additions { addWithoutActivating(member, to: destination) }
+        } else if available.count > 1 {
+            create(ordered, name: app.appName, activating: false, selectedID: front.id)
         }
     }
 
@@ -101,12 +150,14 @@ final class WorkspaceStore {
         if group.windows.isEmpty { removeFrame(group) }
     }
 
-    func chooseColor(for group: Ventanica) {
+    func chooseColor(for group: Ventanica, tab: ManagedWindow? = nil) {
         guard groups.contains(where: { $0.id == group.id }) else { return }
-        colorPicker.show(for: group)
+        colorPicker.show(for: group, tab: tab)
     }
 
-    func resetColor(for group: Ventanica) { colorPicker.reset(for: group) }
+    func resetColor(for group: Ventanica, tab: ManagedWindow? = nil) {
+        colorPicker.reset(for: group, tab: tab)
+    }
 
     func rename(_ member: ManagedWindow, in group: Ventanica) {
         guard let name = TabRenamePrompt.name(for: member),
@@ -158,6 +209,7 @@ final class WorkspaceStore {
         dissolveAll()
         recoverWindows()
         guard groups.isEmpty, recoveryWindows.isEmpty else { return false }
+        creationMonitor.stop()
         timer?.invalidate()
         timer = nil
         dragMonitor?.stop()
@@ -196,6 +248,7 @@ final class WorkspaceStore {
         let trusted = accessibility.isTrusted
         if trusted != hasAccess {
             hasAccess = trusted
+            updateCreationMonitor()
             if trusted {
                 dragMonitor?.start()
                 startFocusClickMonitor()
@@ -277,11 +330,13 @@ final class WorkspaceStore {
         return true
     }
 
-    private func create(_ windows: [ManagedWindow], name: String? = nil, activating: Bool = true) {
+    private func create(_ windows: [ManagedWindow], name: String? = nil, activating: Bool = true,
+                        selectedID: CGWindowID? = nil) {
         guard windows.count >= 2, windows.allSatisfy({ group(containing: $0) == nil }), validate(windows) else { return }
-        let initial = WindowGeometry.enclosing(windows[0].originalFrame)
+        let anchor = windows[0].originalFrame
+        let initial = WindowGeometry.enclosing(anchor)
         let screens = NSScreen.screens
-        let screen = WindowGeometry.screenIndex(for: windows[0].originalFrame, in: screens.map(\.frame)).map { screens[$0] }
+        let screen = WindowGeometry.screenIndex(for: anchor, in: screens.map(\.frame)).map { screens[$0] }
         let frame = screen.map { WindowGeometry.clamped(initial, to: $0.visibleFrame) } ?? initial
         let content = WindowGeometry.content(in: frame)
         for member in windows {
@@ -294,6 +349,7 @@ final class WorkspaceStore {
         }
         counter += 1
         let group = Ventanica(windows: windows, name: name ?? "Grupico \(counter)")
+        if let selectedID { group.selectedID = selectedID }
         let controller = VentanicaWindowController(group: group, frame: frame, store: self)
         groups.append(group)
         controllers[group.id] = controller

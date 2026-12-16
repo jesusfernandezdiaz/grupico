@@ -185,13 +185,15 @@ final class AccessibilityService {
 
     // Window-server metadata gives front-to-back order without recording screen contents.
     // Match the AX window by PID and geometry; no private window-ID API is used.
-    func visibleWindows(at point: CGPoint? = nil, excluding excludedID: CGWindowID? = nil, firstOnly: Bool = false) -> [ManagedWindow] {
+    func visibleWindows(at point: CGPoint? = nil, excluding excludedID: CGWindowID? = nil, firstOnly: Bool = false,
+                        forPID targetPID: pid_t? = nil) -> [ManagedWindow] {
         guard isTrusted,
               let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         var appWindows: [pid_t: [AXUIElement]] = [:]
         var result: [ManagedWindow] = []
         for entry in entries {
             guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  targetPID == nil || pid == targetPID,
                   entry[kCGWindowLayer as String] as? Int == 0,
                   let id = entry[kCGWindowNumber as String] as? CGWindowID,
                   id != excludedID,

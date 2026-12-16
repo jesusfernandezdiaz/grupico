@@ -75,6 +75,7 @@ private struct StatusMenu: View {
             Button("Recuperar ventanas pendientes") { store.recoverWindows() }
                 .disabled(!store.hasAccess)
         }
+        Toggle("Juntar ventanas automáticamente", isOn: Bindable(store).autoGroupWindows)
         Button("Agrupar apps en grupos") { store.groupAppsInGrupico() }
             .disabled(!store.hasAccess || store.isGroupingApps)
         Toggle("Detectar Control + arrastrar", isOn: Bindable(store).monitoringEnabled)

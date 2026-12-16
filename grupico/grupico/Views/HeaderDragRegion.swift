@@ -36,7 +36,6 @@ final class HeaderDragConfigurationView: NSView {
 @MainActor
 final class HeaderDragView: NSView {
     var excludedFrames: [CGRect] = []
-    let interactiveControls = NSHashTable<NSView>.weakObjects()
     var isEnabled = true
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -47,11 +46,7 @@ final class HeaderDragView: NSView {
         let local = convert(point, from: superview)
         guard isEnabled,
               bounds.contains(local),
-              !excludedFrames.contains(where: { $0.contains(local) }),
-              !interactiveControls.allObjects.contains(where: { control in
-                  control.window === window && !control.isHiddenOrHasHiddenAncestor &&
-                      control.bounds.contains(convert(local, to: control))
-              }) else { return nil }
+              !excludedFrames.contains(where: { $0.contains(local) }) else { return nil }
         return self
     }
 

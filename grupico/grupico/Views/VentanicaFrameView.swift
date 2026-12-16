@@ -6,23 +6,18 @@ struct VentanicaFrameView: View {
     @State private var tabFrames: [CGWindowID: CGRect] = [:]
 
     var body: some View {
-        HStack(spacing: 4) {
-            NativeTabStrip(group: group, windows: group.windows, selectedID: group.selectedID,
-                           tint: group.tintColor, store: store, onFramesChanged: { tabFrames = $0 })
-                .frame(maxWidth: .infinity)
-                .frame(height: 28)
-            HeaderOptionsButton(group: group, store: store)
-                .frame(width: 28, height: 28)
-        }
-        .frame(height: WindowGeometry.header)
-        .contentShape(Rectangle())
-        .overlay {
-            HeaderDragRegion(excludedFrames: Array(tabFrames.values),
-                             isTabDragActive: store.draggedTab != nil)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .ignoresSafeArea()
-        .allowsWindowActivationEvents(true)
+        NativeTabStrip(group: group, windows: group.windows, selectedID: group.selectedID,
+                       tint: group.tintColor, store: store, onFramesChanged: { tabFrames = $0 })
+            .frame(maxWidth: .infinity)
+            .frame(height: WindowGeometry.header)
+            .contentShape(Rectangle())
+            .overlay {
+                HeaderDragRegion(excludedFrames: Array(tabFrames.values),
+                                 isTabDragActive: store.draggedTab != nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .ignoresSafeArea()
+            .allowsWindowActivationEvents(true)
     }
 }
 
@@ -55,11 +50,7 @@ struct VentanicaTabView: View {
         .accessibilityLabel(member.tabName)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { store.selectTab(member, in: group) }
-        .contextMenu {
-            Text(member.label)
-            Button("Renombrar…") { store.rename(member, in: group) }
-            Divider()
-            Button("Liberar ventana") { store.detach(member, from: group) }
-        }
+        .accessibilityAction(named: "Renombrar…") { store.rename(member, in: group) }
+        .accessibilityAction(named: "Liberar ventana") { store.detach(member, from: group) }
     }
 }

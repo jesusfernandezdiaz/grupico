@@ -5,6 +5,14 @@ nonisolated enum WindowGeometry {
     static let header: CGFloat = 28
     static let headerGap: CGFloat = 0
 
+    // Existing windows supply the frame. Append new tabs in notification
+    // order, independent of which window macOS has brought to the front.
+    static func tabOrder(frontToBack: [CGWindowID], createdInOrder: [CGWindowID]) -> [CGWindowID] {
+        var remaining = Set(frontToBack)
+        let additions = createdInOrder.filter { remaining.remove($0) != nil }
+        return frontToBack.filter { remaining.contains($0) } + additions
+    }
+
     // AX uses a top-left origin on the main display; AppKit uses bottom-left.
     // Do not use the union of all displays: screens above the main one have negative AX y.
     static func flip(_ rect: CGRect, mainScreenHeight: CGFloat) -> CGRect {
@@ -18,6 +26,21 @@ nonisolated enum WindowGeometry {
 
     static func enclosing(_ content: CGRect) -> CGRect {
         CGRect(x: content.minX, y: content.minY, width: content.width, height: content.height + WindowGeometry.header + WindowGeometry.headerGap)
+    }
+
+    // Keep the visual inset outside the panel so it cannot intercept clicks.
+    private static let tabOffset: CGFloat = 24
+
+    static func tabPanel(above content: CGRect, stripWidth: CGFloat) -> CGRect {
+        var panel = headerFrame(above: content)
+        panel.origin.x += tabOffset
+        panel.size.width = max(1, min(ceil(stripWidth), content.width - tabOffset))
+        return panel
+    }
+
+    static func contentFrame(belowTabPanel panel: CGRect, size: CGSize) -> CGRect {
+        CGRect(x: panel.minX - tabOffset, y: panel.minY - headerGap - size.height,
+               width: size.width, height: size.height)
     }
 
     static func headerFrame(above content: CGRect) -> CGRect {

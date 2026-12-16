@@ -13,7 +13,7 @@ nonisolated enum TabStripLayout {
     }
 
     static func frames(widths: [CGFloat], gapIndex: Int?, gapWidth: CGFloat,
-                       height: CGFloat = 28, spacing: CGFloat = -10, leadingInset: CGFloat = 24) -> (tabs: [CGRect], gap: CGRect?, width: CGFloat) {
+                       height: CGFloat = 28, spacing: CGFloat = -10, leadingInset: CGFloat = 0) -> (tabs: [CGRect], gap: CGRect?, width: CGFloat) {
         var x = leadingInset
         var result: [CGRect] = []
         var gap: CGRect?
@@ -27,6 +27,6 @@ nonisolated enum TabStripLayout {
                 x += widths[index] + spacing
             }
         }
-        return (result, gap, max(0, x - spacing) + 16)
+        return (result, gap, max(result.last?.maxX ?? 0, gap?.maxX ?? 0))
     }
 }

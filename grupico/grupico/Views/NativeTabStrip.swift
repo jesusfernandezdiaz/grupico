@@ -30,6 +30,7 @@ final class NativeTabStripView: NSView {
     private var members: [ManagedWindow] = []
     private var gapIndex: Int?
     private var gapWidth: CGFloat = 0
+    private var stripWidth: CGFloat = 0
     private var layoutFrames: [CGRect] = []
     private var boundsObserver: TabStripBoundsObservation?
     private var lastPublished: [CGWindowID: CGRect] = [:]
@@ -90,9 +91,9 @@ final class NativeTabStripView: NSView {
         for id in Array(cells.keys) where !ids.contains(id) { cells.removeValue(forKey: id)?.removeFromSuperview() }
         for member in windows where member.id != store?.tabDragging.activeWindowID {
             if let cell = cells[member.id] {
-                cell.configure(member: member, selected: selectedID == member.id, tint: tint)
+                cell.configure(member: member, selected: selectedID == member.id, tint: member.tabColor ?? tint)
             } else if let store {
-                let cell = NativeTabCell(member: member, selected: selectedID == member.id, tint: tint,
+                let cell = NativeTabCell(member: member, selected: selectedID == member.id, tint: member.tabColor ?? tint,
                                          strip: self, store: store)
                 cells[member.id] = cell
                 document.addSubview(cell)
@@ -160,8 +161,16 @@ final class NativeTabStripView: NSView {
 
     private func relayout(animated: Bool) {
         let cells = orderedCells
-        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth, spacing: -10, leadingInset: 24)
+        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth)
         layoutFrames = plan.tabs
+        if stripWidth != plan.width {
+            stripWidth = plan.width
+            // Resize outside SwiftUI layout and ignore superseded drag gaps.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil, self.stripWidth == plan.width else { return }
+                self.store?.controller(for: self.group.id)?.setStripWidth(plan.width)
+            }
+        }
         document.setFrameSize(NSSize(width: max(scrollView.contentSize.width, plan.width), height: 28))
         NSAnimationContext.runAnimationGroup { context in
             context.duration = animated && window != nil ? 0.14 : 0
@@ -204,7 +213,9 @@ final class NativeTabCell: NSView {
     private var tint: NSColor?
     private var renderedGroupID: UUID
     var isLifted = false { didSet { needsDisplay = true } }
-    var preferredWidth: CGFloat {
+    var preferredWidth: CGFloat { Self.preferredWidth(for: member) }
+
+    static func preferredWidth(for member: ManagedWindow) -> CGFloat {
         let text = member.tabName as NSString
         return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 82))
     }
@@ -251,14 +262,114 @@ final class NativeTabCell: NSView {
         guard bounds.contains(local) else { return nil }
         let inside = BrowserTabShape().path(in: bounds).contains(local)
         guard inside else { return nil }
-        // Keep the native close button and SwiftUI context menu interactive.
-        if NSApp.currentEvent?.type == .rightMouseDown || local.x > bounds.maxX - 40 {
-            return super.hitTest(point)
+        if let event = NSApp.currentEvent,
+           event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+            return self
         }
-        return self
+        return local.x > bounds.maxX - 40 ? super.hitTest(point) : self
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        showTabMenu(event)
+    }
+
+    private static func menuTitle(_ title: String) -> String {
+        let line = title.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+        let font = NSFont.menuFont(ofSize: 0)
+        func fits(_ text: String) -> Bool {
+            (text as NSString).size(withAttributes: [.font: font]).width <= 300
+        }
+        guard !fits(line) else { return line }
+
+        var low = 0
+        var high = line.count
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if fits(String(line.prefix(mid)) + "…") {
+                low = mid
+            } else {
+                high = mid - 1
+            }
+        }
+        return String(line.prefix(low)) + "…"
+    }
+
+    private func showTabMenu(_ event: NSEvent) {
+        guard let panel = window as? VentanicaPanel, let strip, let store = strip.store else { return }
+        let point = panel.convertPoint(toScreen: event.locationInWindow)
+        let order = store.accessibility.frontToBackWindowIDs()
+        let selected = strip.group.selectedID
+        // Only lower a raised header. Never raise a background group for a menu.
+        if let headerIndex = order.firstIndex(of: CGWindowID(panel.windowNumber)),
+           let selectedIndex = order.firstIndex(of: selected), headerIndex < selectedIndex {
+            panel.showHeader(behind: selected)
+        }
+        let title = Self.menuTitle(member.label)
+        let menu = NSMenu(title: title)
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(withTitle: "Renombrar…", action: #selector(renameTab), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Color de la pestaña…", action: #selector(chooseTabColor), keyEquivalent: "").target = self
+        if member.tabColor != nil {
+            menu.addItem(withTitle: "Usar color del grupo", action: #selector(resetTabColor), keyEquivalent: "").target = self
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Liberar ventana", action: #selector(detachTab), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let options = NSMenu(title: "Grupo")
+        options.autoenablesItems = false
+        options.addItem(withTitle: "Elegir color…", action: #selector(chooseGroupColor), keyEquivalent: "").target = self
+        if strip.group.tintColor != nil {
+            options.addItem(withTitle: "Restablecer color", action: #selector(resetGroupColor), keyEquivalent: "").target = self
+        }
+        options.addItem(.separator())
+        options.addItem(withTitle: "Separar todas las ventanas", action: #selector(dissolveGroup), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Grupo", action: nil, keyEquivalent: "").submenu = options
+        // Track the menu in screen coordinates without ordering the hosting panel.
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    @objc private func chooseTabColor() {
+        guard let strip else { return }
+        strip.store?.chooseColor(for: strip.group, tab: member)
+    }
+
+    @objc private func resetTabColor() {
+        guard let strip else { return }
+        strip.store?.resetColor(for: strip.group, tab: member)
+    }
+
+    @objc private func chooseGroupColor() {
+        guard let strip else { return }
+        strip.store?.chooseColor(for: strip.group)
+    }
+
+    @objc private func resetGroupColor() {
+        guard let strip else { return }
+        strip.store?.resetColor(for: strip.group)
+    }
+
+    @objc private func dissolveGroup() {
+        guard let strip else { return }
+        strip.store?.dissolve(strip.group)
+    }
+
+    @objc private func renameTab() {
+        guard let strip else { return }
+        strip.store?.rename(member, in: strip.group)
+    }
+
+    @objc private func detachTab() {
+        guard let strip else { return }
+        strip.store?.detach(member, from: strip.group)
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            showTabMenu(event)
+            return
+        }
         NSApp.preventWindowOrdering()
         guard let strip, let store = strip.store, let window else { return }
         let origin = window.convertPoint(toScreen: event.locationInWindow)

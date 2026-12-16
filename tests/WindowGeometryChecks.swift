@@ -4,6 +4,22 @@ import CoreGraphics
 @main
 enum WindowGeometryChecks {
     static func main() {
+        precondition(WindowGeometry.tabOrder(frontToBack: [2, 1], createdInOrder: [2]) == [1, 2])
+        precondition(WindowGeometry.tabOrder(frontToBack: [3, 2, 1], createdInOrder: [2, 3]) == [1, 2, 3])
+        precondition(WindowGeometry.tabOrder(frontToBack: [3, 2], createdInOrder: [2, 3]) == [2, 3])
+        precondition(WindowGeometry.tabOrder(frontToBack: [3, 2], createdInOrder: []) == [3, 2])
+
+        precondition(WindowGeometry.tabOrder(frontToBack: [4, 2, 1], createdInOrder: [4, 4, 5]) == [2, 1, 4])
+
+        let content = CGRect(x: -1050, y: 120, width: 900, height: 600)
+        for width: CGFloat in [108, 310, 1500] {
+            let panel = WindowGeometry.tabPanel(above: content, stripWidth: width)
+            precondition(panel.minX == content.minX + 24)
+            precondition(panel.maxX == min(content.maxX, panel.minX + width))
+            precondition(!panel.contains(CGPoint(x: panel.maxX + 1, y: panel.midY)))
+            precondition(WindowGeometry.contentFrame(belowTabPanel: panel, size: content.size) == content)
+        }
+
         let displayHeight: CGFloat = 1080
         let cases: [(CGRect, CGRect)] = [
             (CGRect(x: 100, y: 80, width: 800, height: 600), CGRect(x: 100, y: 400, width: 800, height: 600)),

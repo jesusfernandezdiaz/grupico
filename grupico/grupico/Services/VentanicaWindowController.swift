@@ -18,7 +18,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     private var lastSubmittedFrame: CGRect?
     private var lastFrameChange = Date.distantPast
     private var needsSettlement = false
-    private var contentHeight: CGFloat
+    private var contentSize: CGSize
+    private var stripWidth: CGFloat
     private var pendingSelection: CGWindowID?
     private var activationScheduled = false
     private var pendingActivation: CGWindowID?
@@ -35,7 +36,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     private var contentFrame: CGRect {
         guard let window else { return .zero }
-        return WindowGeometry.contentFrame(below: window.frame, height: contentHeight)
+        return WindowGeometry.contentFrame(belowTabPanel: window.frame, size: contentSize)
     }
 
     var groupFrame: CGRect { WindowGeometry.enclosing(contentFrame) }
@@ -44,8 +45,10 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         self.group = group
         self.store = store
         let content = Self.fittedContentFrame(WindowGeometry.content(in: frame))
-        contentHeight = content.height
-        let headerFrame = WindowGeometry.headerFrame(above: content)
+        contentSize = content.size
+        let widths = group.windows.map { NativeTabCell.preferredWidth(for: $0) }
+        stripWidth = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 0).width
+        let headerFrame = WindowGeometry.tabPanel(above: content, stripWidth: stripWidth)
         let window = VentanicaPanel(contentRect: headerFrame,
                                     styleMask: VentanicaPanel.frameStyle,
                                     backing: .buffered, defer: false)
@@ -424,12 +427,22 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             || abs(actual.width - expected.width) > 0.5 || abs(actual.height - expected.height) > 0.5
     }
 
+    func setStripWidth(_ width: CGFloat) {
+        guard !closing, let window, width != stripWidth else { return }
+        stripWidth = width
+        let frame = WindowGeometry.tabPanel(above: contentFrame, stripWidth: width)
+        guard frame != window.frame else { return }
+        changingFrame = true
+        window.setFrame(frame, display: true)
+        changingFrame = false
+    }
+
     private func positionHeader(above actual: CGRect) {
         guard let window else { return }
         let fitted = Self.fittedContentFrame(actual)
         changingFrame = true
-        contentHeight = fitted.height
-        window.setFrame(WindowGeometry.headerFrame(above: fitted), display: true)
+        contentSize = fitted.size
+        window.setFrame(WindowGeometry.tabPanel(above: fitted, stripWidth: stripWidth), display: true)
         changingFrame = false
     }
 

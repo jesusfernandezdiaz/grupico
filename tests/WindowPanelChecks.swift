@@ -39,36 +39,15 @@ enum WindowPanelChecks {
                                          CGRect(x: 460, y: 6, width: 24, height: 28)]
             for point in [CGPoint(x: 60, y: 20), CGPoint(x: 470, y: 20)] {
                 if dragRegion.hitTest(dragRegion.convert(point, to: dragContainer)) != nil {
-                    failures.append("header dragging intercepts a tab or options menu")
+                    failures.append("header dragging intercepts a tab")
                 }
             }
             for point in [CGPoint(x: 300, y: 20), CGPoint(x: 300, y: 4),
-                          CGPoint(x: 300, y: 36), CGPoint(x: 4, y: 20)] {
+                          CGPoint(x: 494, y: 20), CGPoint(x: 4, y: 20)] {
                 if dragRegion.hitTest(dragRegion.convert(point, to: dragContainer)) !== dragRegion {
                     failures.append("free header space does not receive dragging at \(point)")
                 }
             }
-            // Control exclusions must follow native layout immediately, even
-            // before SwiftUI has published another frame preference.
-            let options = NSButton(frame: CGRect(x: 460, y: 6, width: 28, height: 28))
-            dragContainer.addSubview(options, positioned: .below, relativeTo: dragRegion)
-            dragRegion.interactiveControls.add(options)
-            let savedExclusions = dragRegion.excludedFrames
-            dragRegion.excludedFrames = [savedExclusions[0]]
-            let originalOptionsPoint = options.convert(CGPoint(x: 14, y: 14), to: dragContainer)
-            if dragRegion.hitTest(originalOptionsPoint) != nil {
-                failures.append("native options button is intercepted by header dragging")
-            }
-            options.setFrameOrigin(CGPoint(x: 400, y: 6))
-            let movedOptionsPoint = options.convert(CGPoint(x: 14, y: 14), to: dragContainer)
-            if dragRegion.hitTest(movedOptionsPoint) != nil || dragRegion.hitTest(originalOptionsPoint) !== dragRegion {
-                failures.append("options hit area did not follow native layout")
-            }
-            options.isHidden = true
-            if dragRegion.hitTest(movedOptionsPoint) !== dragRegion {
-                failures.append("hidden options control blocks header dragging")
-            }
-            dragRegion.excludedFrames = savedExclusions
             panel.configureHeaderDragging(excluding: dragRegion.excludedFrames, isTabDragActive: false)
             let foreground = panel.contentView?.subviews.first
             if !(foreground is HeaderForegroundView) {

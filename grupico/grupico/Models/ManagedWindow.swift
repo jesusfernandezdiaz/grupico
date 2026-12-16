@@ -11,6 +11,7 @@ struct ManagedWindow: Identifiable {
     let originalFrame: CGRect
     let originallyMinimized: Bool
     var customName: String? = nil
+    var tabColor: NSColor? = nil
 
     var icon: NSImage? { NSRunningApplication(processIdentifier: pid)?.icon }
     var tabName: String { customName ?? defaultTabName }
