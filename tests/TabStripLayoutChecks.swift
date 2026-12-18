@@ -12,6 +12,19 @@ enum TabStripLayoutChecks {
         precondition(TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: true, closeButton: false)) == 155)
         precondition(TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: false, closeButton: false)) == 130)
 
+        for width: CGFloat in [88, 182, 280] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: 28)
+            for visible in [true, false] {
+                let controls = TabControls(icon: true, closeButton: visible)
+                func hitsClose(_ x: CGFloat, _ y: CGFloat) -> Bool {
+                    TabStripLayout.hitsCloseButton(CGPoint(x: x, y: y), in: bounds, controls: controls)
+                }
+                precondition(hitsClose(width - 22, 14) == visible)
+                precondition(!hitsClose(width / 2, 14) && !hitsClose(width - 37, 14))
+                precondition(!hitsClose(width - 22, 2) && !hitsClose(width - 10, 14))
+            }
+        }
+
         let widths: [CGFloat] = [100, 160, 80]
         let compact = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 120)
         precondition(compact.tabs.map(\.minX) == [0, 90, 240])

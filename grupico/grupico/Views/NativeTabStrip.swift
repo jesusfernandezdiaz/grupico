@@ -9,14 +9,12 @@ struct NativeTabStrip: NSViewRepresentable {
     let selectedID: CGWindowID
     let tint: NSColor?
     let store: WorkspaceStore
-    let onFramesChanged: ([CGWindowID: CGRect]) -> Void
 
     func makeNSView(context: Context) -> NativeTabStripView {
         NativeTabStripView(group: group, store: store)
     }
 
     func updateNSView(_ view: NativeTabStripView, context: Context) {
-        view.onFramesChanged = onFramesChanged
         view.configure(windows: windows, selectedID: selectedID, tint: tint, controls: TabControls(icon: showTabIcon, closeButton: showCloseButton))
     }
 }
@@ -25,7 +23,6 @@ struct NativeTabStrip: NSViewRepresentable {
 final class NativeTabStripView: NSView {
     let group: Ventanica
     weak var store: WorkspaceStore?
-    var onFramesChanged: (([CGWindowID: CGRect]) -> Void)?
     private let scrollView = NSScrollView()
     private let document = TabStripDocumentView()
     private var cells: [CGWindowID: NativeTabCell] = [:]
@@ -35,8 +32,6 @@ final class NativeTabStripView: NSView {
     private var gapWidth: CGFloat = 0
     private var stripWidth: CGFloat = 0
     private var layoutFrames: [CGRect] = []
-    private var boundsObserver: TabStripBoundsObservation?
-    private var lastPublished: [CGWindowID: CGRect] = [:]
 
     override var isFlipped: Bool { true }
 
@@ -54,11 +49,7 @@ final class NativeTabStripView: NSView {
         scrollView.verticalScrollElasticity = .none
         scrollView.documentView = document
         document.wantsLayer = true
-        scrollView.contentView.postsBoundsChangedNotifications = true
         addSubview(scrollView)
-        boundsObserver = TabStripBoundsObservation(NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.publishFrames() } })
         store.tabDragging.register(self)
     }
 
@@ -83,7 +74,15 @@ final class NativeTabStripView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        publishFrames()
+        guard let panel = window as? VentanicaPanel else { return }
+        panel.configureHeaderDragging { [weak self, weak panel] point in
+            guard let self, self.window === panel, self.store?.tabDragging.activeWindowID == nil else { return false }
+            guard !self.scrollView.contentView.bounds.isEmpty, !self.cells.isEmpty else { return false }
+            // Both the entrance animation and horizontal scrolling move the
+            // document relative to the window. Convert at hit-test time.
+            let local = self.document.convert(point, from: nil)
+            return self.cells.values.allSatisfy { !$0.frame.isEmpty && !$0.frame.contains(local) }
+        }
     }
 
     private(set) var controls = TabControls(icon: true, closeButton: true)
@@ -140,8 +139,7 @@ final class NativeTabStripView: NSView {
         if let active = cells[selectedID] {
             document.addSubview(active, positioned: .above, relativeTo: nil)
         }
-        // Publishing control bounds updates the SwiftUI bridge too. Do not let
-        // that feedback cancel a running gap animation with identical geometry.
+        // Avoid cancelling a running gap animation on an unrelated SwiftUI update.
         if previousIDs != members.map(\.id) || previousWidths != orderedCells.map(\.preferredWidth) {
             relayout(animated: false)
         }
@@ -216,20 +214,6 @@ final class NativeTabStripView: NSView {
                 else { cell.setFrameOrigin(frame.origin) }
             }
         }
-        publishFrames()
-    }
-
-    private func publishFrames() {
-        guard let root = window?.contentView else { return }
-        let viewport = scrollView.contentView.convert(scrollView.contentView.bounds, to: root)
-        var result: [CGWindowID: CGRect] = [:]
-        for (cell, frame) in zip(orderedCells, layoutFrames) {
-            let visible = document.convert(frame, to: root).intersection(viewport)
-            if !visible.isNull, !visible.isEmpty { result[cell.member.id] = visible }
-        }
-        guard result != lastPublished else { return }
-        lastPublished = result
-        DispatchQueue.main.async { [weak self] in self?.onFramesChanged?(result) }
     }
 }
 
@@ -313,7 +297,8 @@ final class NativeTabCell: NSView {
            event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
             return self
         }
-        return controls.closeButton && local.x > bounds.maxX - 40 ? super.hitTest(point) : self
+        guard TabStripLayout.hitsCloseButton(local, in: bounds, controls: controls) else { return self }
+        return super.hitTest(point)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -433,10 +418,4 @@ final class NativeTabCell: NSView {
             }
         }
     }
-}
-
-nonisolated private final class TabStripBoundsObservation {
-    let token: NSObjectProtocol
-    init(_ token: NSObjectProtocol) { self.token = token }
-    deinit { NotificationCenter.default.removeObserver(token) }
 }

@@ -1,42 +1,10 @@
 import AppKit
-import SwiftUI
-
-/// Publishes SwiftUI control bounds to the native input layer installed above
-/// the hosting view. A representable overlay alone can sit below native scroll views.
-struct HeaderDragRegion: NSViewRepresentable {
-    let excludedFrames: [CGRect]
-    var isTabDragActive = false
-
-    func makeNSView(context: Context) -> HeaderDragConfigurationView { HeaderDragConfigurationView() }
-
-    func updateNSView(_ view: HeaderDragConfigurationView, context: Context) {
-        view.excludedFrames = excludedFrames
-        view.isTabDragActive = isTabDragActive
-        view.publish()
-    }
-}
-
-@MainActor
-final class HeaderDragConfigurationView: NSView {
-    var excludedFrames: [CGRect] = []
-    var isTabDragActive = false
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        publish()
-    }
-
-    func publish() {
-        (window as? VentanicaPanel)?.configureHeaderDragging(excluding: excludedFrames, isTabDragActive: isTabDragActive)
-    }
-}
 
 @MainActor
 final class HeaderDragView: NSView {
-    var excludedFrames: [CGRect] = []
-    var isEnabled = true
+    // Resolve each event in the current view hierarchy, even mid-animation.
+    // Without a mounted tab strip, never intercept a potential tab click.
+    var canDragAtWindowPoint: ((CGPoint) -> Bool)?
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -44,9 +12,8 @@ final class HeaderDragView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        guard isEnabled,
-              bounds.contains(local),
-              !excludedFrames.contains(where: { $0.contains(local) }) else { return nil }
+        guard bounds.contains(local),
+              canDragAtWindowPoint?(convert(local, to: nil)) == true else { return nil }
         return self
     }
 

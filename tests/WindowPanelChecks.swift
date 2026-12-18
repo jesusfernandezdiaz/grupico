@@ -35,8 +35,13 @@ enum WindowPanelChecks {
             let dragRegion = HeaderDragView(frame: NSRect(x: 0, y: 0, width: 500, height: 40))
             let dragContainer = NSView(frame: dragRegion.frame)
             dragContainer.addSubview(dragRegion)
-            dragRegion.excludedFrames = [CGRect(x: 8, y: 6, width: 140, height: 28),
+            let tabFrames = [CGRect(x: 8, y: 6, width: 140, height: 28),
                                          CGRect(x: 460, y: 6, width: 24, height: 28)]
+            dragRegion.canDragAtWindowPoint = { [weak dragRegion] point in
+                guard let dragRegion else { return false }
+                let local = dragRegion.convert(point, from: nil)
+                return !tabFrames.contains { $0.contains(local) }
+            }
             for point in [CGPoint(x: 60, y: 20), CGPoint(x: 470, y: 20)] {
                 if dragRegion.hitTest(dragRegion.convert(point, to: dragContainer)) != nil {
                     failures.append("header dragging intercepts a tab")
@@ -48,7 +53,11 @@ enum WindowPanelChecks {
                     failures.append("free header space does not receive dragging at \(point)")
                 }
             }
-            panel.configureHeaderDragging(excluding: dragRegion.excludedFrames, isTabDragActive: false)
+            panel.configureHeaderDragging { [weak panel] point in
+                guard let foreground = panel?.contentView?.subviews.first else { return false }
+                let local = foreground.convert(point, from: nil)
+                return !tabFrames.contains { $0.contains(local) }
+            }
             let foreground = panel.contentView?.subviews.first
             if !(foreground is HeaderForegroundView) {
                 failures.append("tab panel still contains a full-width material")
@@ -58,7 +67,13 @@ enum WindowPanelChecks {
                 if container.hitTest(backgroundPoint) !== input {
                     failures.append("hosting content intercepts background dragging")
                 }
-                panel.configureHeaderDragging(excluding: dragRegion.excludedFrames, isTabDragActive: true)
+                foreground?.setFrameOrigin(CGPoint(x: 0, y: 8))
+                let tabPoint = input.convert(CGPoint(x: 60, y: 12), to: container)
+                if container.hitTest(tabPoint) === input {
+                    failures.append("moving the foreground redirected a tab click to the group")
+                }
+                foreground?.setFrameOrigin(.zero)
+                panel.configureHeaderDragging { _ in false }
                 if container.hitTest(backgroundPoint) === input {
                     failures.append("drag region intercepts tab drops")
                 }

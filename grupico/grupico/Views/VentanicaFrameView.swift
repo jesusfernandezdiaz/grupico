@@ -3,19 +3,13 @@ import SwiftUI
 struct VentanicaFrameView: View {
     let group: Ventanica
     let store: WorkspaceStore
-    @State private var tabFrames: [CGWindowID: CGRect] = [:]
 
     var body: some View {
         NativeTabStrip(group: group, windows: group.windows, selectedID: group.selectedID,
-                       tint: group.tintColor, store: store, onFramesChanged: { tabFrames = $0 })
+                       tint: group.tintColor, store: store)
             .frame(maxWidth: .infinity)
             .frame(height: WindowGeometry.header)
             .contentShape(Rectangle())
-            .overlay {
-                HeaderDragRegion(excludedFrames: Array(tabFrames.values),
-                                 isTabDragActive: store.draggedTab != nil)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
             .ignoresSafeArea()
             .allowsWindowActivationEvents(true)
     }
@@ -37,10 +31,13 @@ struct VentanicaTabView: View {
                 Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 16).padding(.vertical, 5)
             if controls.closeButton {
                 let action = closesWindow ? "Cerrar \(member.tabName)" : "Sacar \(member.tabName) del grupo"
                 Button {
+                    let panel = store.controller(for: group.id)?.window as? VentanicaPanel
+                    panel?.suppressActivationForMouseSequence()
                     if closesWindow {
                         if !store.accessibility.requestClose(member) { NSSound.beep() }
                     } else {
@@ -48,14 +45,14 @@ struct VentanicaTabView: View {
                     }
                 } label: {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                        .frame(width: 21, height: 21).contentShape(Rectangle())
+                        .frame(width: TabStripLayout.closeSize, height: TabStripLayout.closeSize).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .help(action)
                 .accessibilityLabel(action)
             }
         }
-        .padding(.trailing, 12).frame(height: 28)
+        .padding(.trailing, TabStripLayout.trailingInset).frame(height: 28)
         .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }))
         .help(member.label)
         .accessibilityElement(children: .contain)

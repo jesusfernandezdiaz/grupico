@@ -56,7 +56,6 @@ class VentanicaPanel: NSPanel {
         foreground.addSubview(hosting)
         let dragView = HeaderDragView(frame: container.bounds)
         dragView.autoresizingMask = [.width, .height]
-        dragView.isEnabled = false // wait until SwiftUI has supplied control bounds
         foreground.addSubview(dragView, positioned: .above, relativeTo: hosting)
         container.addSubview(foreground)
         headerDragView = dragView
@@ -74,10 +73,8 @@ class VentanicaPanel: NSPanel {
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
     }
 
-    func configureHeaderDragging(excluding frames: [CGRect], isTabDragActive: Bool) {
-        headerDragView?.excludedFrames = frames
-        // Don't start a competing group drag over the live tab's empty slot.
-        headerDragView?.isEnabled = !isTabDragActive
+    func configureHeaderDragging(_ canDrag: @escaping (CGPoint) -> Bool) {
+        headerDragView?.canDragAtWindowPoint = canDrag
     }
 
     func suppressActivationForMouseSequence() { suppressMouseActivation = true }
@@ -134,7 +131,6 @@ class VentanicaPanel: NSPanel {
             // A cancelled tab drag may leave its model payload around.
             // A fresh mouse-down ends that session before native hit testing;
             // don't wait for a later SwiftUI render to restore background input.
-            headerDragView?.isEnabled = true
             interactionBegan?()
         }
         super.sendEvent(event)

@@ -6,6 +6,15 @@ nonisolated struct TabControls: Equatable {
 }
 
 nonisolated enum TabStripLayout {
+    static let closeSize: CGFloat = 21
+    static let trailingInset: CGFloat = 12
+
+    static func hitsCloseButton(_ point: CGPoint, in bounds: CGRect, controls: TabControls) -> Bool {
+        guard controls.closeButton else { return false }
+        return CGRect(x: bounds.maxX - trailingInset - closeSize, y: bounds.midY - closeSize / 2,
+                      width: closeSize, height: closeSize).contains(point)
+    }
+
     static let iconSize: CGFloat = 18
     static let iconSpacing: CGFloat = 7
 
