@@ -9,92 +9,194 @@ struct GrupicoSettings: View {
         TabView {
             Color.clear.tabItem { Label("General", systemImage: "gearshape") }
             Color.clear.tabItem { Label("Apariencia", systemImage: "paintpalette") }
-            ExcludedAppsView(store: store)
+            AutomaticGroupingView(store: store)
+                .tabItem { Label("Agrupar automáticamente", systemImage: "rectangle.stack") }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Grupico no juntará automáticamente las ventanas de estas apps.")
+                AppList(entries: Bindable(store).excludedApps)
+            }
+            .padding(20)
                 .tabItem { Label("Apps excluidas", systemImage: "minus.circle") }
         }
-        .frame(width: 480, height: 340)
+        .frame(width: 600, height: 380)
     }
 }
 
-private struct ExcludedAppsView: View {
-    let store: WorkspaceStore
+private struct AutomaticGroupingView: View {
+    @Bindable var store: WorkspaceStore
+    @State private var selectedID: UUID?
+
+    private var selectedRule: AppGroupingRule? {
+        store.appRules.first { $0.id == selectedID }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("Agrupar ventanas automáticamente", isOn: $store.autoGroupWindows)
+                .toggleStyle(.checkbox)
+            Text("Las apps de un mismo grupo compartirán pestañas. Las demás se agruparán por separado.")
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Grupos").fontWeight(.medium)
+                    VStack(spacing: 0) {
+                        List(store.appRules, selection: $selectedID) { rule in
+                            Text(rule.name.isEmpty ? "Sin nombre" : rule.name).lineLimit(1)
+                        }
+                        .listStyle(.bordered(alternatesRowBackgrounds: true))
+                        .overlay {
+                            if store.appRules.isEmpty {
+                                Text("Pulsa + para crear un grupo").foregroundStyle(.secondary)
+                                    .font(.callout).allowsHitTesting(false)
+                            }
+                        }
+                        ListButtons(noun: "grupo", canRemove: selectedRule != nil) {
+                            var number = store.appRules.count + 1
+                            while store.appRules.contains(where: { $0.name == "Grupo \(number)" }) { number += 1 }
+                            let rule = AppGroupingRule(name: "Grupo \(number)")
+                            store.appRules.append(rule)
+                            selectedID = rule.id
+                        } remove: {
+                            store.appRules.removeAll { $0.id == selectedID }
+                            selectedID = store.appRules.first?.id
+                        }
+                    }
+                    .border(Color(nsColor: .separatorColor))
+                }
+                .frame(width: 190)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Apps del grupo").fontWeight(.medium)
+                    if let rule = selectedRule {
+                        TextField("Nombre del grupo", text: binding(rule, \.name))
+                        AppList(entries: binding(rule, \.apps),
+                                unavailable: Set(store.appRules.filter { $0.id != rule.id }.flatMap { $0.apps.keys }),
+                                excluded: Set(store.excludedApps.keys))
+                            .id(rule.id)
+                    } else {
+                        Text("Selecciona o crea un grupo para añadir apps.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .border(Color(nsColor: .separatorColor))
+                    }
+                }
+            }
+            .disabled(!store.autoGroupWindows)
+            .allowsHitTesting(store.autoGroupWindows)
+            .opacity(store.autoGroupWindows ? 1 : 0.5)
+            Text("Cada app puede estar en un solo grupo. Las apps excluidas se ignoran.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .padding(20)
+        .onAppear { if selectedRule == nil { selectedID = store.appRules.first?.id } }
+    }
+
+    private func binding<Value>(_ rule: AppGroupingRule, _ path: WritableKeyPath<AppGroupingRule, Value>) -> Binding<Value> {
+        Binding {
+            (store.appRules.first { $0.id == rule.id } ?? rule)[keyPath: path]
+        } set: { value in
+            guard store.autoGroupWindows, let index = store.appRules.firstIndex(where: { $0.id == rule.id }) else { return }
+            store.appRules[index][keyPath: path] = value
+        }
+    }
+}
+
+private struct ListButtons: View {
+    let noun: String
+    let canRemove: Bool
+    let add: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: add) { Image(systemName: "plus").frame(width: 28, height: 22) }
+                .help("Añadir " + noun)
+            Divider()
+            Button(action: remove) { Image(systemName: "minus").frame(width: 28, height: 22) }
+                .disabled(!canRemove)
+                .help("Quitar " + noun)
+            Spacer()
+        }
+        .frame(height: 22)
+        .buttonStyle(.borderless)
+    }
+}
+
+private struct AppList: View {
+    @Environment(\.isEnabled) private var isEnabled
+    @Binding var entries: [String: String]
+    var unavailable: Set<String> = []
+    var excluded: Set<String> = []
+    @State private var conflict = false
     @State private var selection = Set<String>()
     @State private var targeted = false
 
     private var apps: [AppEntry] {
-        store.excludedApps.map { id, path in
+        entries.map { id, path in
             let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) ?? URL(fileURLWithPath: path)
             return AppEntry(id: id, url: url)
         }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Grupico no juntará automáticamente las ventanas de estas apps.")
-            VStack(spacing: 0) {
-                List(apps, selection: $selection) { app in
-                    HStack {
-                        Image(nsImage: app.icon)
-                        Text(app.name)
-                    }
-                    .help(app.url.path)
-                }
-                .listStyle(.bordered(alternatesRowBackgrounds: true))
-                .overlay {
-                    if store.excludedApps.isEmpty {
-                        Text("Arrastra apps aquí o pulsa + para añadirlas.")
-                            .foregroundStyle(.secondary)
-                            .allowsHitTesting(false)
+        VStack(spacing: 0) {
+            List(apps, selection: $selection) { app in
+                HStack {
+                    Image(nsImage: app.icon)
+                    Text(app.name).lineLimit(1)
+                    if excluded.contains(app.id) {
+                        Spacer()
+                        Text("Excluida").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                HStack(spacing: 0) {
-                    Button(action: showMenu) {
-                        Image(systemName: "plus").frame(width: 28, height: 22)
-                    }
-                    .help("Añadir apps")
-                    Divider()
-                    Button {
-                        store.excludedApps = store.excludedApps.filter { !selection.contains($0.key) }
-                        selection.removeAll()
-                    } label: {
-                        Image(systemName: "minus").frame(width: 28, height: 22)
-                    }
-                    .disabled(selection.isEmpty)
-                    .help("Quitar apps seleccionadas")
-                    Spacer()
-                }
-                .frame(height: 22)
-                .buttonStyle(.borderless)
+                .help(app.url.path)
             }
-            .overlay(Rectangle().strokeBorder(targeted ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: targeted ? 2 : 1))
-            .dropDestination(for: URL.self) { urls, _ in
-                add(urls)
-            } isTargeted: { targeted = $0 }
+            .listStyle(.bordered(alternatesRowBackgrounds: true))
+            .overlay {
+                if entries.isEmpty {
+                    Text("Arrastra apps aquí o pulsa + para añadirlas.")
+                        .foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
+            }
+            ListButtons(noun: "apps", canRemove: !selection.isEmpty, add: showMenu) {
+                entries = entries.filter { !selection.contains($0.key) }
+                selection.removeAll()
+            }
         }
-        .padding(20)
+        .overlay(Rectangle().strokeBorder(targeted ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: targeted ? 2 : 1))
+        .dropDestination(for: URL.self) { urls, _ in
+            add(urls)
+        } isTargeted: { targeted = $0 }
+        .alert("Alguna app ya pertenece a otro grupo", isPresented: $conflict) {
+            Button("Aceptar") {}
+        } message: {
+            Text("Quítala de su grupo actual antes de añadirla aquí.")
+        }
     }
 
     @discardableResult
     private func add(_ urls: [URL]) -> Bool {
-        var entries = store.excludedApps
+        guard isEnabled else { return false }
+        var updated = entries
         var added = Set<String>()
         for url in urls {
             guard url.isFileURL, url.pathExtension.lowercased() == "app",
                   let bundle = Bundle(url: url), bundle.executableURL != nil,
                   let id = bundle.bundleIdentifier, id != Bundle.main.bundleIdentifier,
                   entries[id] == nil else { continue }
-            entries[id] = url.path
+            if unavailable.contains(id) { conflict = true; continue }
+            updated[id] = url.path
             added.insert(id)
         }
         guard !added.isEmpty else { return false }
-        store.excludedApps = entries
+        entries = updated
         selection = added
         return true
     }
 
     private func showMenu() {
         let menu = NSMenu()
-        var seen = Set(store.excludedApps.keys)
+        var seen = unavailable.union(entries.keys)
         let running = NSWorkspace.shared.runningApplications.compactMap { app -> AppEntry? in
             guard app.activationPolicy == .regular, let id = app.bundleIdentifier,
                   id != Bundle.main.bundleIdentifier, let url = app.bundleURL,

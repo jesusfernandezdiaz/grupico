@@ -30,3 +30,8 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   "$ROOT_DIR/tests/TabShortcutChecks.swift" \
   -o "$ROOT_DIR/build/tests/TabShortcutChecks"
 "$ROOT_DIR/build/tests/TabShortcutChecks"
+xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
+  "$ROOT_DIR/grupico/grupico/Models/AppGroupingRule.swift" \
+  "$ROOT_DIR/tests/AppGroupingChecks.swift" \
+  -o "$ROOT_DIR/build/tests/AppGroupingChecks"
+"$ROOT_DIR/build/tests/AppGroupingChecks"

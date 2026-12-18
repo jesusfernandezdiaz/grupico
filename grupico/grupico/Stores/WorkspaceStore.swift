@@ -20,9 +20,18 @@ final class WorkspaceStore {
         didSet { UserDefaults.standard.set(excludedApps, forKey: "excludedApps") }
     }
 
-    private func isExcluded(_ pid: pid_t) -> Bool {
-        guard !excludedApps.isEmpty, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
-        return excludedApps[id] != nil
+    var appRules = UserDefaults.standard.data(forKey: "appRules")
+        .flatMap { try? JSONDecoder().decode([AppGroupingRule].self, from: $0) } ?? [] {
+        didSet {
+            if let data = try? JSONEncoder().encode(appRules) {
+                UserDefaults.standard.set(data, forKey: "appRules")
+            }
+        }
+    }
+
+    private func automaticKey(_ pid: pid_t) -> GroupingKey? {
+        GroupingKey.resolve(pid: pid, bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+                            rules: appRules, excluded: excludedApps)
     }
 
     var message: String?
@@ -78,12 +87,16 @@ final class WorkspaceStore {
         let windows = accessibility.visibleWindows().filter {
             !accessibility.isMinimized($0) && accessibility.canManage($0)
         }
-        let byApp = Dictionary(grouping: windows, by: \.pid)
-        var visited: Set<pid_t> = []
-        for window in windows where visited.insert(window.pid).inserted {
-            if automatic && isExcluded(window.pid) { continue }
-            guard let members = byApp[window.pid], members.count > 1 else { continue }
-            groupAppWindows(members)
+        var buckets: [GroupingKey: [ManagedWindow]] = [:]
+        var order: [GroupingKey] = []
+        for window in windows {
+            guard let key = automatic ? automaticKey(window.pid) : GroupingKey.process(window.pid) else { continue }
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(window)
+        }
+        for key in order {
+            guard let members = buckets[key], members.count > 1 else { continue }
+            groupAppWindows(members, key: key)
         }
     }
 
@@ -97,25 +110,31 @@ final class WorkspaceStore {
         groupAppsInGrupico(automatic: true)
         creationMonitor.start { [weak self] pid, created, launched in
             guard let self, self.hasAccess, self.autoGroupWindows else { return true }
-            if self.isExcluded(pid) { return true }
+            guard let key = self.automaticKey(pid) else { return true }
             guard self.draggedTab == nil, !self.isGroupingApps else { return false }
-            let members = self.accessibility.visibleWindows(forPID: pid).filter {
+            var pids: Set<pid_t> = [pid]
+            if case .rule(let id) = key, let rule = self.appRules.first(where: { $0.id == id }) {
+                for bundleID in rule.apps.keys where self.excludedApps[bundleID] == nil {
+                    pids.formUnion(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
+                }
+            }
+            let members = self.accessibility.visibleWindows(forPIDs: pids).filter {
                 !$0.originallyMinimized && self.accessibility.canManage($0)
             }
             // Ignore notifications for sheets, dialogs and other nonstandard windows.
             let notified = created.compactMap { element in
                 members.first { CFEqual(element, $0.element) }
             }
-            let newMembers = launched && notified.isEmpty ? members : notified
+            let newMembers = launched && notified.isEmpty ? members.filter { $0.pid == pid } : notified
             guard !newMembers.isEmpty else { return false }
             if members.count > 1 {
-                self.groupAppWindows(members, created: notified.isEmpty ? nil : notified)
+                self.groupAppWindows(members, key: key, created: newMembers)
             }
             return launched || newMembers.count >= created.count
         }
     }
 
-    private func groupAppWindows(_ members: [ManagedWindow], created: [ManagedWindow]? = nil) {
+    private func groupAppWindows(_ members: [ManagedWindow], key: GroupingKey, created: [ManagedWindow]? = nil) {
         guard let app = members.first else { return }
         let available = members.filter { member in
             group(containing: member) == nil && !recoveryWindows.contains { $0.isSame(as: member) }
@@ -129,12 +148,21 @@ final class WorkspaceStore {
         guard !additions.isEmpty else { return }
         // Preserve manual mixed groups and previously detached windows.
         let destination = members.compactMap { group(containing: $0) }.first { group in
-            group.windows.allSatisfy { $0.pid == app.pid }
+            group.windows.allSatisfy { window in
+                switch key {
+                case .process(let pid): return window.pid == pid
+                case .rule: return automaticKey(window.pid) == key
+                }
+            }
         }
         if let destination {
             for member in additions { addWithoutActivating(member, to: destination) }
         } else if available.count > 1 {
-            create(ordered, name: app.appName, activating: false, selectedID: front.id)
+            var name = app.appName
+            if case .rule(let id) = key, let rule = appRules.first(where: { $0.id == id }), !rule.name.isEmpty {
+                name = rule.name
+            }
+            create(ordered, name: name, activating: false, selectedID: front.id)
         }
     }
 
