@@ -549,7 +549,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
         activationObserver = nil
         window?.delegate = nil
-        window?.close()
+        panel?.dismissHeader()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { store?.dissolve(group); return false }

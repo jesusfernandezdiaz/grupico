@@ -30,6 +30,7 @@ final class NativeTabStripView: NSView {
     private let document = TabStripDocumentView()
     private var cells: [CGWindowID: NativeTabCell] = [:]
     private var members: [ManagedWindow] = []
+    private var exiting = Set<CGWindowID>()
     private var gapIndex: Int?
     private var gapWidth: CGFloat = 0
     private var stripWidth: CGFloat = 0
@@ -91,17 +92,44 @@ final class NativeTabStripView: NSView {
         self.controls = controls
         let previousIDs = members.map(\.id)
         let previousWidths = orderedCells.map(\.preferredWidth)
-        members = windows
+        // The panel handles the last tab and the initial group as one slide.
+        guard !windows.isEmpty else { return }
+        let animate = window?.isVisible == true && !previousIDs.isEmpty
+            && store?.tabDragging.activeWindowID == nil
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var entering: [NativeTabCell] = []
         let ids = Set(windows.map(\.id))
-        for id in Array(cells.keys) where !ids.contains(id) { cells.removeValue(forKey: id)?.removeFromSuperview() }
+        var displayed = windows
+        for (index, old) in members.enumerated() where !ids.contains(old.id) {
+            guard let cell = cells[old.id] else { continue }
+            guard animate else {
+                exiting.remove(old.id)
+                cells.removeValue(forKey: old.id)?.removeFromSuperview()
+                continue
+            }
+            // Keep the slot until the tab has slid below the clipping edge.
+            displayed.insert(old, at: min(index, displayed.count))
+            if exiting.insert(old.id).inserted {
+                cell.slide(entering: false) { [weak self, weak cell] in
+                    guard let self, self.exiting.remove(old.id) != nil,
+                          self.cells[old.id] === cell else { return }
+                    self.cells.removeValue(forKey: old.id)?.removeFromSuperview()
+                    self.members.removeAll { $0.id == old.id }
+                    self.relayout(animated: false)
+                }
+            }
+        }
+        members = displayed
         for member in windows where member.id != store?.tabDragging.activeWindowID {
             if let cell = cells[member.id] {
+                if exiting.remove(member.id) != nil { entering.append(cell) }
                 cell.configure(member: member, selected: selectedID == member.id, tint: member.tabColor ?? tint)
             } else if let store {
                 let cell = NativeTabCell(member: member, selected: selectedID == member.id, tint: member.tabColor ?? tint,
                                          strip: self, store: store)
                 cells[member.id] = cell
                 document.addSubview(cell)
+                if animate { entering.append(cell) }
             }
         }
         // AppKit subview order controls both painting and mouse targeting.
@@ -114,9 +142,10 @@ final class NativeTabStripView: NSView {
         }
         // Publishing control bounds updates the SwiftUI bridge too. Do not let
         // that feedback cancel a running gap animation with identical geometry.
-        if previousIDs != windows.map(\.id) || previousWidths != orderedCells.map(\.preferredWidth) {
+        if previousIDs != members.map(\.id) || previousWidths != orderedCells.map(\.preferredWidth) {
             relayout(animated: false)
         }
+        for cell in entering { cell.slide(entering: true) }
     }
 
     private var orderedCells: [NativeTabCell] { members.compactMap { cells[$0.id] } }
@@ -265,11 +294,19 @@ final class NativeTabCell: NSView {
         hosting.rootView = VentanicaTabView(controls: strip.controls, member: member, selected: selected, tint: tint, group: strip.group, store: store)
     }
 
-    override func layout() { super.layout(); hosting.frame = bounds }
+    private var slidingOut = false
+
+    func slide(entering: Bool, completion: @escaping @MainActor () -> Void = {}) {
+        slidingOut = !entering
+        hosting.setFrameSize(bounds.size)
+        TabSlide.run(hosting, entering: entering, completion: completion)
+    }
+
+    override func layout() { super.layout(); hosting.setFrameSize(bounds.size) }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        guard bounds.contains(local) else { return nil }
+        guard !slidingOut, bounds.contains(local) else { return nil }
         let inside = BrowserTabShape().path(in: bounds).contains(local)
         guard inside else { return nil }
         if let event = NSApp.currentEvent,

@@ -1,6 +1,30 @@
 import AppKit
 import SwiftUI
 
+// Both the header and individual tabs live in flipped views. Move their
+// contents down by one height, keeping the window and hit regions stationary.
+@MainActor
+enum TabSlide {
+    static func run(_ view: NSView, entering: Bool, completion: @escaping @MainActor () -> Void = {}) {
+        let hidden = CGPoint(x: 0, y: view.bounds.height)
+        let end: CGPoint = entering ? .zero : hidden
+        guard view.bounds.height > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            view.setFrameOrigin(end)
+            completion()
+            return
+        }
+        if entering && view.frame.origin == .zero { view.setFrameOrigin(hidden) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = entering ? 0.18 : 0.14
+            context.timingFunction = CAMediaTimingFunction(name: entering ? .easeOut : .easeIn)
+            context.allowsImplicitAnimation = true
+            view.animator().setFrameOrigin(end)
+        } completionHandler: {
+            MainActor.assumeIsolated { completion() }
+        }
+    }
+}
+
 /// This native window occupies only the tab header. There is no window, material
 /// or mouse-catching surface behind or around the grouped apps.
 @MainActor
@@ -9,6 +33,8 @@ class VentanicaPanel: NSPanel {
     var interactionBegan: (() -> Void)?
     var activationRequested: (() -> Void)?
     private var isClosing = false
+    private weak var foreground: HeaderForegroundView?
+    private var needsEntrance = true
     private weak var headerDragView: HeaderDragView?
     private var suppressMouseActivation = false
 
@@ -25,6 +51,7 @@ class VentanicaPanel: NSPanel {
         let container = HeaderContentView(frame: hosting.frame)
         container.wantsLayer = true
         let foreground = HeaderForegroundView(frame: container.bounds)
+        self.foreground = foreground
         foreground.autoresizingMask = [.width, .height]
         foreground.addSubview(hosting)
         let dragView = HeaderDragView(frame: container.bounds)
@@ -56,12 +83,33 @@ class VentanicaPanel: NSPanel {
     func suppressActivationForMouseSequence() { suppressMouseActivation = true }
 
     var groupMinimized = false {
-        didSet { if groupMinimized { orderOut(nil) } }
+        didSet {
+            guard groupMinimized, !oldValue else { return }
+            needsEntrance = true
+            ignoresMouseEvents = true
+            guard let foreground, isVisible else { orderOut(nil); return }
+            TabSlide.run(foreground, entering: false) { [weak self] in
+                guard let self, self.groupMinimized else { return }
+                self.orderOut(nil)
+            }
+        }
     }
 
     func showHeader(behind memberID: CGWindowID) {
         guard !isClosing, !groupMinimized else { return }
+        ignoresMouseEvents = false
         order(.below, relativeTo: Int(memberID))
+        if needsEntrance, let foreground {
+            needsEntrance = false
+            TabSlide.run(foreground, entering: true)
+        }
+    }
+
+    func dismissHeader() {
+        guard isVisible, !groupMinimized, let foreground else { close(); return }
+        isClosing = true
+        ignoresMouseEvents = true
+        TabSlide.run(foreground, entering: false) { [self] in close() }
     }
 
     override func close() {
