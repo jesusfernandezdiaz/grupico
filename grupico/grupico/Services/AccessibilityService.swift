@@ -34,6 +34,14 @@ final class AccessibilityService {
         return WindowGeometry.flip(CGRect(origin: point, size: dimensions), mainScreenHeight: mainScreenHeight)
     }
 
+    func requestClose(_ window: ManagedWindow) -> Bool {
+        guard let button = value(window.element, kAXCloseButtonAttribute),
+              CFGetTypeID(button) == AXUIElementGetTypeID() else { return false }
+        let result = AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString)
+        // A save dialog can keep the target app busy beyond the AX timeout.
+        return result == .success || result == .cannotComplete
+    }
+
     func isMinimized(_ window: ManagedWindow) -> Bool {
         value(window.element, kAXMinimizedAttribute) as? Bool ?? false
     }
@@ -94,6 +102,18 @@ final class AccessibilityService {
             if !exists { missing.insert(window.id) }
         }
         return missing
+    }
+
+    // A failed AX query is inconclusive, even when WindowServer has lost the ID.
+    func absentFromApplication(_ window: ManagedWindow) -> Bool {
+        guard let windows = applicationWindows(window.pid) else { return false }
+        return !windows.contains { CFEqual($0, window.element) }
+    }
+
+    func applicationWindows(_ pid: pid_t) -> [AXUIElement]? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.05)
+        return value(application, kAXWindowsAttribute) as? [AXUIElement]
     }
 
     func canManage(_ window: ManagedWindow) -> Bool {

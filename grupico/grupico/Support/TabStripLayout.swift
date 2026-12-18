@@ -1,12 +1,17 @@
 import CoreGraphics
 
+nonisolated struct TabControls: Equatable {
+    let icon: Bool
+    let closeButton: Bool
+}
+
 nonisolated enum TabStripLayout {
     static let iconSize: CGFloat = 18
     static let iconSpacing: CGFloat = 7
 
-    static func tabWidth(textWidth: CGFloat, showsIcon: Bool) -> CGFloat {
-        let iconWidth = showsIcon ? iconSize + iconSpacing : 0
-        return min(280, max(88, textWidth + 57 + iconWidth))
+    static func tabWidth(textWidth: CGFloat, controls: TabControls) -> CGFloat {
+        let iconWidth = controls.icon ? iconSize + iconSpacing : 0
+        return min(280, max(88, textWidth + 30 + iconWidth + (controls.closeButton ? 27 : 0)))
     }
 
     // Once a gap is open, cross a neighboring tab's center before moving it.

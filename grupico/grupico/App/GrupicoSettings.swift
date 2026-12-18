@@ -4,15 +4,18 @@ import UniformTypeIdentifiers
 
 struct GrupicoSettings: View {
     let store: WorkspaceStore
-    @AppStorage("showTabIcon") private var showTabIcon = true
 
     var body: some View {
         TabView {
-            Color.clear.tabItem { Label("General", systemImage: "gearshape") }
-            Toggle("Mostrar icono en la pestaña", isOn: $showTabIcon)
-                .toggleStyle(.checkbox)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(20)
+            settingsRow("Atajos de teclado:") {
+                Toggle("Cambiar de pestaña usando ⌘1, ⌘2, etc", isOn: Bindable(store).tabShortcutsEnabled)
+            }
+            .toggleStyle(.checkbox)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.top, 14)
+            .padding([.horizontal, .bottom], 20)
+            .tabItem { Label("General", systemImage: "gearshape") }
+            AppearanceSettingsView()
                 .tabItem { Label("Apariencia", systemImage: "paintpalette") }
             AutomaticGroupingView(store: store)
                 .tabItem { Label("Agrupar automáticamente", systemImage: "rectangle.stack") }
@@ -24,6 +27,48 @@ struct GrupicoSettings: View {
                 .tabItem { Label("Apps excluidas", systemImage: "minus.circle") }
         }
         .frame(width: 600, height: 380)
+    }
+}
+
+private struct AppearanceSettingsView: View {
+    @AppStorage("showTabIcon") private var showTabIcon = true
+    @AppStorage("showTabCloseButton") private var showCloseButton = true
+    @AppStorage("tabButtonClosesWindow") private var closesWindow = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            settingsRow("Icono de la app:") {
+                Toggle("Mostrar icono en la pestaña", isOn: $showTabIcon)
+            }
+            Divider()
+            settingsRow("Cierre de pestañas:") {
+                Toggle("Mostrar botón cerrar", isOn: $showCloseButton)
+                if showCloseButton {
+                    Picker("Acción del botón cerrar", selection: $closesWindow) {
+                        Text("El botón cerrar cierra la ventana").tag(true)
+                        Text("El botón cerrar saca a la ventana del grupo").tag(false)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.radioGroup)
+                    .padding(.leading, 20)
+                }
+            }
+        }
+        .controlSize(.regular)
+        .toggleStyle(.checkbox)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 14)
+        .padding([.horizontal, .bottom], 20)
+    }
+}
+
+@MainActor
+private func settingsRow<Content: View>(_ title: LocalizedStringKey,
+                                        @ViewBuilder controls: () -> Content) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text(title).frame(width: 168, alignment: .trailing)
+        VStack(alignment: .leading, spacing: 6, content: controls)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

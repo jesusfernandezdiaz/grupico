@@ -8,6 +8,13 @@ final class WorkspaceStore {
     var hasAccess = false
     var monitoringEnabled = true
     private let shortcuts = TabShortcutMonitor()
+    var tabShortcutsEnabled = UserDefaults.standard.object(forKey: "tabShortcutsEnabled") as? Bool ?? true {
+        didSet {
+            guard oldValue != tabShortcutsEnabled else { return }
+            UserDefaults.standard.set(tabShortcutsEnabled, forKey: "tabShortcutsEnabled")
+            updateShortcuts()
+        }
+    }
     private let creationMonitor = WindowCreationMonitor()
     var autoGroupWindows = UserDefaults.standard.object(forKey: "autoGroupWindows") as? Bool ?? true {
         didSet {
@@ -267,7 +274,7 @@ final class WorkspaceStore {
     }
 
     private func updateShortcuts() {
-        guard hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
+        guard tabShortcutsEnabled, hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
         shortcuts.start { [weak self] index in
             guard let self, self.hasAccess, self.draggedTab == nil, NSEvent.pressedMouseButtons == 0,
                   NSApp.modalWindow == nil, !NSApp.isActive else { return false }
@@ -323,14 +330,61 @@ final class WorkspaceStore {
         if !monitoringEnabled { presentation.hideHighlight() }
         // Keep synchronous health queries out of drag/resize tracking entirely.
         guard NSEvent.pressedMouseButtons == 0 else { return }
-        let missing = accessibility.missingWindows(groups.flatMap(\.windows))
+        let members = groups.flatMap(\.windows)
+        let missing = accessibility.missingWindows(members)
+        // Some apps don't deliver a usable destruction event. Recheck only
+        // missing members, without increasing the polling rate at idle.
+        for member in members where missing.contains(member.id) {
+            verifyClosure(of: member, requiresApplicationCheck: true)
+        }
         let closedWindows = closureTracker.confirmed(missing: missing)
         for group in groups {
-            group.windows.removeAll { closedWindows.contains($0.id) }
-            guard !group.windows.isEmpty else { removeFrame(group); continue }
-            if group.selected == nil, let first = group.windows.first { select(first, in: group) }
-            controllers[group.id]?.followSelectedWindow()
+            reconcile(group, closedWindows: closedWindows)
         }
+    }
+
+    @ObservationIgnored private var pendingClosureChecks = Set<pid_t>()
+
+    // Coalesce main/focused-window events across groups belonging to the same app.
+    func checkClosedWindows(in pid: pid_t) {
+        guard pendingClosureChecks.insert(pid).inserted else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self] in
+            guard let self else { return }
+            self.pendingClosureChecks.remove(pid)
+            guard NSEvent.pressedMouseButtons == 0, self.accessibility.isTrusted,
+                  let windows = self.accessibility.applicationWindows(pid) else { return }
+            for group in self.groups {
+                for member in group.windows where member.pid == pid {
+                    guard !windows.contains(where: { CFEqual($0, member.element) }) else { continue }
+                    self.verifyClosure(of: member, requiresApplicationCheck: true, retry: true)
+                }
+            }
+        }
+    }
+
+    func verifyClosure(of member: ManagedWindow, requiresApplicationCheck: Bool = false, retry: Bool = false) {
+        // WindowServer can retain the window during its closing animation.
+        // These retries must never advance the regular missing-window counter.
+        Task { @MainActor [weak self] in
+            for delay in requiresApplicationCheck && !retry ? [120] : [30, 80, 160, 350] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard let self, self.accessibility.isTrusted,
+                      let group = self.group(containing: member),
+                      group.windows.contains(where: { $0.id == member.id && $0.isSame(as: member) }) else { return }
+                guard NSEvent.pressedMouseButtons == 0,
+                      self.accessibility.missingWindows([member]).contains(member.id) else { continue }
+                if requiresApplicationCheck && !self.accessibility.absentFromApplication(member) { return }
+                self.reconcile(group, closedWindows: [member.id])
+                return
+            }
+        }
+    }
+
+    private func reconcile(_ group: Ventanica, closedWindows: Set<CGWindowID>) {
+        group.windows.removeAll { closedWindows.contains($0.id) }
+        guard !group.windows.isEmpty else { removeFrame(group); return }
+        if group.selected == nil, let first = group.windows.first { select(first, in: group) }
+        controllers[group.id]?.followSelectedWindow()
     }
 
     private enum Destination {

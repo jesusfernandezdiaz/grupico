@@ -46,8 +46,11 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         self.store = store
         let content = Self.fittedContentFrame(WindowGeometry.content(in: frame))
         contentSize = content.size
-        let showsIcon = UserDefaults.standard.object(forKey: "showTabIcon") as? Bool ?? true
-        let widths = group.windows.map { NativeTabCell.preferredWidth(for: $0, showsIcon: showsIcon) }
+        let controls = TabControls(
+            icon: UserDefaults.standard.object(forKey: "showTabIcon") as? Bool ?? true,
+            closeButton: UserDefaults.standard.object(forKey: "showTabCloseButton") as? Bool ?? true
+        )
+        let widths = group.windows.map { NativeTabCell.preferredWidth(for: $0, controls: controls) }
         stripWidth = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 0).width
         let headerFrame = WindowGeometry.tabPanel(above: content, stripWidth: stripWidth)
         let window = VentanicaPanel(contentRect: headerFrame,
@@ -76,6 +79,11 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         observation.geometryChanged = { [weak self] id in self?.nativeGeometryChanged(id) }
         observation.focusChanged = { [weak self] _ in self?.scheduleFocusReconciliation() }
         observation.titleChanged = { [weak self] id in self?.refreshWindowTitle(id) }
+        observation.windowsMayHaveClosed = { [weak self] pid in self?.store?.checkClosedWindows(in: pid) }
+        observation.windowDestroyed = { [weak self] id in
+            guard let self, let member = self.group.windows.first(where: { $0.id == id }) else { return }
+            self.store?.verifyClosure(of: member)
+        }
         observation.setWindows(group.windows)
 
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -518,6 +526,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         observation.geometryChanged = nil
         observation.focusChanged = nil
         observation.titleChanged = nil
+        observation.windowsMayHaveClosed = nil
+        observation.windowDestroyed = nil
         synchronizer.pause()
         displayLoop.stop()
         if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }

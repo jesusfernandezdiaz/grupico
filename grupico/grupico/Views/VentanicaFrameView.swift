@@ -22,7 +22,8 @@ struct VentanicaFrameView: View {
 }
 
 struct VentanicaTabView: View {
-    let showTabIcon: Bool
+    @AppStorage("tabButtonClosesWindow") private var closesWindow = false
+    let controls: TabControls
     let member: ManagedWindow
     let selected: Bool
     let tint: NSColor?
@@ -32,17 +33,27 @@ struct VentanicaTabView: View {
     var body: some View {
         HStack(spacing: 6) {
             HStack(spacing: TabStripLayout.iconSpacing) {
-                if showTabIcon, let icon = member.icon { Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize) }
+                if controls.icon, let icon = member.icon { Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize) }
                 Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.leading, 16).padding(.vertical, 5)
-            Button { store.detach(member, from: group) } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).padding(6)
+            if controls.closeButton {
+                let action = closesWindow ? "Cerrar \(member.tabName)" : "Sacar \(member.tabName) del grupo"
+                Button {
+                    if closesWindow {
+                        if !store.accessibility.requestClose(member) { NSSound.beep() }
+                    } else {
+                        store.detach(member, from: group)
+                    }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                        .frame(width: 21, height: 21).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .help(action)
+                .accessibilityLabel(action)
             }
-            .buttonStyle(.plain).foregroundStyle(.secondary)
-            .help("Liberar \(member.tabName) sin cerrar su ventana")
-            .accessibilityLabel("Liberar \(member.tabName)")
         }
         .padding(.trailing, 12).frame(height: 28)
         .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }))

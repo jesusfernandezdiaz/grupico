@@ -20,6 +20,8 @@ nonisolated private final class AXRunLoopRegistration {
 final class WindowObservation {
     var geometryChanged: ((CGWindowID) -> Void)?
     var focusChanged: ((pid_t) -> Void)?
+    var windowsMayHaveClosed: ((pid_t) -> Void)?
+    var windowDestroyed: ((CGWindowID) -> Void)?
     var titleChanged: ((CGWindowID) -> Void)?
 
     private struct Observation {
@@ -42,8 +44,9 @@ final class WindowObservation {
                       let observer else { continue }
                 let application = AXUIElementCreateApplication(pid)
                 AXUIElementSetMessagingTimeout(application, 0.05)
-                _ = AXObserverAddNotification(observer, application,
-                    kAXFocusedWindowChangedNotification as CFString, context)
+                for name in Self.applicationNotifications {
+                    _ = AXObserverAddNotification(observer, application, name as CFString, context)
+                }
                 observations[pid] = Observation(observer: observer, application: application,
                     registration: AXRunLoopRegistration(observer: observer))
             }
@@ -74,8 +77,9 @@ final class WindowObservation {
     private func remove(_ pid: pid_t) {
         guard let observation = observations.removeValue(forKey: pid) else { return }
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observation.observer), .commonModes)
-        _ = AXObserverRemoveNotification(observation.observer, observation.application,
-                                         kAXFocusedWindowChangedNotification as CFString)
+        for name in Self.applicationNotifications {
+            _ = AXObserverRemoveNotification(observation.observer, observation.application, name as CFString)
+        }
         for element in observation.windows.values {
             for notification in Self.windowNotifications {
                 _ = AXObserverRemoveNotification(observation.observer, element, notification as CFString)
@@ -83,7 +87,9 @@ final class WindowObservation {
         }
     }
 
-    private static let windowNotifications = [kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification]
+    private static let applicationNotifications = [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]
+    private static let windowNotifications = [kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification,
+                                              kAXUIElementDestroyedNotification]
 
     private static let callback: AXObserverCallback = { observer, element, notification, context in
         guard let context else { return }
@@ -92,14 +98,19 @@ final class WindowObservation {
             guard let (pid, observation) = service.observations.first(where: {
                 CFEqual($0.value.observer, observer)
             }) else { return }
-            if notification as String == kAXFocusedWindowChangedNotification {
+            if WindowObservation.applicationNotifications.contains(notification as String) {
+                service.windowsMayHaveClosed?(pid)
                 service.focusChanged?(pid)
             } else if let id = observation.windows.first(where: { CFEqual($0.value, element) })?.key {
-                if notification as String == kAXTitleChangedNotification {
+                if notification as String == kAXUIElementDestroyedNotification {
+                    service.windowDestroyed?(id)
+                } else if notification as String == kAXTitleChangedNotification {
                     service.titleChanged?(id)
                 } else {
                     service.geometryChanged?(id)
                 }
+            } else if notification as String == kAXUIElementDestroyedNotification {
+                service.windowsMayHaveClosed?(pid)
             }
         }
     }
