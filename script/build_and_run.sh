@@ -29,7 +29,7 @@ fi
 
 xcodebuild -project "$ROOT_DIR/grupico/grupico.xcodeproj" -scheme grupico \
   -configuration Debug -destination 'platform=macOS' -derivedDataPath "$ROOT_DIR/build" \
-  CODE_SIGN_IDENTITY=- build
+  build
 
 case "$MODE" in
   --build) ;;

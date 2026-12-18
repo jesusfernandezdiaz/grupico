@@ -30,6 +30,7 @@ struct GrupicoApp: App {
                 Button("Separar todos los grupos") { store.dissolveAll() }.disabled(store.groups.isEmpty)
             }
         }
+        Settings { GrupicoSettings(store: store) }
         MenuBarExtra("Grupico", systemImage: "rectangle.on.rectangle") {
             StatusMenu(store: store)
         }
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct StatusMenu: View {
+    @Environment(\.openSettings) private var openSettings
     let store: WorkspaceStore
     @Environment(\.openWindow) private var openWindow
     var body: some View {
@@ -82,6 +84,8 @@ private struct StatusMenu: View {
         ForEach(store.groups) { group in Button(group.name) { store.show(group) } }
         Divider()
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
+        Button("Ajustes…") { NSApp.activate(ignoringOtherApps: true); openSettings() }
+            .keyboardShortcut(",")
         Button("Salir de Grupico") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }

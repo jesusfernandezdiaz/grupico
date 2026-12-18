@@ -16,6 +16,15 @@ final class WorkspaceStore {
             updateCreationMonitor()
         }
     }
+    var excludedApps = UserDefaults.standard.dictionary(forKey: "excludedApps") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(excludedApps, forKey: "excludedApps") }
+    }
+
+    private func isExcluded(_ pid: pid_t) -> Bool {
+        guard !excludedApps.isEmpty, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return false }
+        return excludedApps[id] != nil
+    }
+
     var message: String?
     var draggedTab: TabDragPayload?
     @ObservationIgnored var lastTabDrop = Date.distantPast
@@ -60,11 +69,11 @@ final class WorkspaceStore {
             guard let self else { return }
             defer { self.isGroupingApps = false }
             guard !automatic || (self.autoGroupWindows && self.hasAccess) else { return }
-            self.groupCurrentSpaceWindowsByApp()
+            self.groupCurrentSpaceWindowsByApp(automatic: automatic)
         }
     }
 
-    private func groupCurrentSpaceWindowsByApp() {
+    private func groupCurrentSpaceWindowsByApp(automatic: Bool) {
         guard accessibility.isTrusted else { return }
         let windows = accessibility.visibleWindows().filter {
             !accessibility.isMinimized($0) && accessibility.canManage($0)
@@ -72,6 +81,7 @@ final class WorkspaceStore {
         let byApp = Dictionary(grouping: windows, by: \.pid)
         var visited: Set<pid_t> = []
         for window in windows where visited.insert(window.pid).inserted {
+            if automatic && isExcluded(window.pid) { continue }
             guard let members = byApp[window.pid], members.count > 1 else { continue }
             groupAppWindows(members)
         }
@@ -87,6 +97,7 @@ final class WorkspaceStore {
         groupAppsInGrupico(automatic: true)
         creationMonitor.start { [weak self] pid, created, launched in
             guard let self, self.hasAccess, self.autoGroupWindows else { return true }
+            if self.isExcluded(pid) { return true }
             guard self.draggedTab == nil, !self.isGroupingApps else { return false }
             let members = self.accessibility.visibleWindows(forPID: pid).filter {
                 !$0.originallyMinimized && self.accessibility.canManage($0)
