@@ -5,7 +5,7 @@ import SwiftUI
 /// or mouse-catching surface behind or around the grouped apps.
 @MainActor
 class VentanicaPanel: NSPanel {
-    static let frameStyle: NSWindow.StyleMask = [.borderless, .miniaturizable, .nonactivatingPanel]
+    static let frameStyle: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
     var interactionBegan: (() -> Void)?
     var activationRequested: (() -> Void)?
     private var isClosing = false
@@ -55,8 +55,12 @@ class VentanicaPanel: NSPanel {
 
     func suppressActivationForMouseSequence() { suppressMouseActivation = true }
 
+    var groupMinimized = false {
+        didSet { if groupMinimized { orderOut(nil) } }
+    }
+
     func showHeader(behind memberID: CGWindowID) {
-        guard !isClosing, !isMiniaturized else { return }
+        guard !isClosing, !groupMinimized else { return }
         order(.below, relativeTo: Int(memberID))
     }
 

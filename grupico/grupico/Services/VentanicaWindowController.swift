@@ -12,7 +12,10 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     private var selecting = false
     private var synchronizationPaused = false
     private var stack = WindowStack<CGWindowID>()
-    private var minimizedWithFrame: Set<CGWindowID> = []
+    private var isGroupMinimized: Bool { panel?.groupMinimized == true }
+    private var minimizedMembers = Set<CGWindowID>()
+    private var minimizationPending = false
+    private var requestedRestore: CGWindowID?
     private lazy var displayLoop = FrameUpdateLoop { [weak self] in self?.displayTick() ?? false }
     private var activationObserver: NSObjectProtocol?
     private var lastSubmittedFrame: CGRect?
@@ -76,6 +79,9 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
         window.installContent(VentanicaFrameView(group: group, store: store))
 
+        observation.minimizationChanged = { [weak self] id, minimized in
+            DispatchQueue.main.async { self?.minimizationChanged(id, minimized: minimized) }
+        }
         observation.geometryChanged = { [weak self] id in self?.nativeGeometryChanged(id) }
         observation.focusChanged = { [weak self] _ in self?.scheduleFocusReconciliation() }
         observation.titleChanged = { [weak self] id in self?.refreshWindowTitle(id) }
@@ -95,6 +101,10 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("Use init(group:frame:store:)") }
 
     func present(activating: Bool = true) {
+        if isGroupMinimized {
+            restoreGroup(selecting: group.selectedID)
+            return
+        }
         if activating {
             select(group.selectedID, bringingGroupForward: true)
         } else {
@@ -148,8 +158,12 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     private func reconcileFocusedWindow() {
         guard !closing, !selecting, !synchronizationPaused, !headerInteraction,
-              pendingSelection == nil, pendingActivation == nil,
-              let store, store.hasAccess, store.draggedTab == nil,
+              let store, store.hasAccess, store.draggedTab == nil else { return }
+        if let selected = group.selected, store.accessibility.isMinimized(selected) {
+            minimizeGroup(from: selected.id)
+            return
+        }
+        guard pendingSelection == nil, pendingActivation == nil,
               let window, !window.isMiniaturized,
               let focused = store.accessibility.focusedWindow(in: group.windows) else { return }
         if focused.id == group.selectedID {
@@ -157,9 +171,6 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         guard let actual = store.accessibility.windowServerFrame(focused) else { return }
-        // Explicitly minimizing the selected window still minimizes its group;
-        // the app's automatic focus fallback must not select a different tab.
-        if let selected = group.selected, store.accessibility.isMinimized(selected) { return }
         // A click, Dock action or keyboard shortcut already gave this window
         // focus. Reflect that selection without activating or raising it again.
         pauseSynchronization()
@@ -187,7 +198,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func activateGroupIfNeeded() {
-        guard !closing, !selecting, let store, let selected = group.selected,
+        guard !closing, !isGroupMinimized, !selecting, let store, let selected = group.selected,
               store.canActivateFromFrame, NSApp.modalWindow == nil else { return }
         // Options such as the native color picker must keep their own focus.
         if NSApp.isActive, let key = NSApp.keyWindow, key !== window, key is NSPanel { return }
@@ -236,6 +247,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     func select(_ id: CGWindowID, bringingGroupForward: Bool = false) -> Bool {
         guard !selecting, !closing, let store, let window,
               let next = group.windows.first(where: { $0.id == id }) else { return false }
+        guard !isGroupMinimized else { return false }
         // Touching an already active tab must not raise every other app first.
         // That sequence itself can show intermediate windows for a frame.
         if !bringingGroupForward, !synchronizationPaused, id == group.selectedID, window.isVisible, !window.isMiniaturized,
@@ -287,7 +299,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func resumeSynchronization() {
-        guard !closing else { return }
+        guard !isGroupMinimized, !closing else { return }
         observation.setWindows(group.windows)
         synchronizationPaused = false
         synchronizer.resume()
@@ -485,15 +497,18 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         // Retry focus reconciliation for apps that don't publish AX focus events,
         // and release observers when the health poll removes a closed window.
         observation.setWindows(group.windows)
-        // Restoring an app via the Dock does not restore our separate panel.
-        // Check before the pause guard because minimizing stops synchronization.
-        if let panel, panel.isMiniaturized, !closing, let store,
-           let focused = store.accessibility.focusedWindow(in: group.windows),
-           minimizedWithFrame.contains(focused.id),
-           !store.accessibility.isMinimized(focused),
-           store.accessibility.windowServerFrame(focused) != nil {
-            group.selectedID = focused.id
-            panel.deminiaturize(nil)
+        if isGroupMinimized {
+            // Dock restoration can precede focus, or arrive without an AX event.
+            guard !minimizationPending, let store else { return }
+            let visible = Set(store.accessibility.frontToBackWindowIDs())
+            for member in group.windows where !visible.contains(member.id) && !minimizedMembers.contains(member.id) {
+                if store.accessibility.isMinimized(member) { minimizedMembers.insert(member.id) }
+            }
+            if let restored = group.windows.first(where: {
+                minimizedMembers.contains($0.id) && visible.contains($0.id) && !store.accessibility.isMinimized($0)
+            }) {
+                restoreGroup(selecting: restored.id)
+            }
             return
         }
         scheduleFocusReconciliation()
@@ -503,7 +518,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
               Date().timeIntervalSince(lastFrameChange) > 0.2,
               let window, !window.inLiveResize, !window.isMiniaturized,
               let store, let member = group.selected else { return }
-        if store.accessibility.isMinimized(member) { window.miniaturize(nil); return }
+        if store.accessibility.isMinimized(member) { minimizeGroup(from: member.id); return }
         guard let actual = store.accessibility.frame(member.element) else { return }
         let target = contentFrame
         let fitted = Self.fittedContentFrame(actual)
@@ -523,6 +538,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         pendingSelection = nil
         pendingActivation = nil
         observation.stop()
+        observation.minimizationChanged = nil
         observation.geometryChanged = nil
         observation.focusChanged = nil
         observation.titleChanged = nil
@@ -548,23 +564,61 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         submitLayout(settling: true)
         needsSettlement = false
     }
-    func windowDidMiniaturize(_ notification: Notification) {
+
+    private func minimizationChanged(_ id: CGWindowID, minimized: Bool) {
+        guard !closing, let store, store.hasAccess,
+              let member = group.windows.first(where: { $0.id == id }) else { return }
+        if minimized {
+            if isGroupMinimized {
+                minimizedMembers.insert(id)
+            } else if store.accessibility.isMinimized(member) {
+                minimizeGroup(from: id)
+            }
+        } else if isGroupMinimized, !store.accessibility.isMinimized(member) {
+            restoreGroup(selecting: id)
+        }
+    }
+
+    private func minimizeGroup(from id: CGWindowID) {
+        guard !closing, let panel, !panel.groupMinimized else { return }
+        pendingSelection = nil
+        pendingActivation = nil
+        minimizedMembers = [id]
+        panel.groupMinimized = true
         pauseSynchronization()
-        guard let store else { return }
-        minimizedWithFrame = []
-        for member in group.windows {
-            if store.accessibility.isMinimized(member) {
-                if member.id == group.selectedID { minimizedWithFrame.insert(member.id) }
-            } else if store.accessibility.setMinimized(true, member) {
-                minimizedWithFrame.insert(member.id)
+        minimizationPending = true
+        setPeersMinimized(true, excluding: id) { [weak self] in
+            guard let self, !self.closing else { return }
+            self.minimizationPending = false
+            if let requested = self.requestedRestore {
+                self.requestedRestore = nil
+                self.restoreGroup(selecting: requested)
             }
         }
     }
-    func windowDidDeminiaturize(_ notification: Notification) {
-        for member in group.windows where minimizedWithFrame.contains(member.id) {
-            _ = store?.accessibility.ensureVisible(member)
+
+    private func restoreGroup(selecting id: CGWindowID) {
+        guard !closing, isGroupMinimized else { return }
+        guard !minimizationPending else { requestedRestore = id; return }
+        guard let target = group.windows.first(where: { $0.id == id }) ?? group.windows.first else { return }
+        minimizedMembers.removeAll()
+        panel?.groupMinimized = false
+        setPeersMinimized(false, excluding: target.id)
+        if !select(target.id) { resumeSynchronization() }
+    }
+
+    // AX writes can block until the receiving app finishes its animation.
+    // Send each request independently, without blocking AppKit or the next app.
+    private func setPeersMinimized(_ minimized: Bool, excluding id: CGWindowID,
+                                   completion: (@MainActor @Sendable () -> Void)? = nil) {
+        let batch = DispatchGroup()
+        for member in group.windows where member.id != id {
+            let target = LiveWindowSynchronizer.Target(id: member.id, element: member.element)
+            DispatchQueue.global(qos: .userInitiated).async(group: batch) {
+                _ = AXUIElementSetAttributeValue(target.element, kAXMinimizedAttribute as CFString,
+                                                 minimized ? kCFBooleanTrue : kCFBooleanFalse)
+            }
         }
-        minimizedWithFrame = []
-        if !select(group.selectedID) { resumeSynchronization() }
+        if let completion { batch.notify(queue: .main, execute: completion) }
     }
 }

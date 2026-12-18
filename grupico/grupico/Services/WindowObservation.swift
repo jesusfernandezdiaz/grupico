@@ -18,6 +18,7 @@ nonisolated private final class AXRunLoopRegistration {
 // All callbacks run on the main run loop, including native event tracking.
 @MainActor
 final class WindowObservation {
+    var minimizationChanged: ((CGWindowID, Bool) -> Void)?
     var geometryChanged: ((CGWindowID) -> Void)?
     var focusChanged: ((pid_t) -> Void)?
     var windowsMayHaveClosed: ((pid_t) -> Void)?
@@ -89,7 +90,8 @@ final class WindowObservation {
 
     private static let applicationNotifications = [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification]
     private static let windowNotifications = [kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification,
-                                              kAXUIElementDestroyedNotification]
+                                              kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
+                                              kAXWindowDeminiaturizedNotification]
 
     private static let callback: AXObserverCallback = { observer, element, notification, context in
         guard let context else { return }
@@ -102,7 +104,11 @@ final class WindowObservation {
                 service.windowsMayHaveClosed?(pid)
                 service.focusChanged?(pid)
             } else if let id = observation.windows.first(where: { CFEqual($0.value, element) })?.key {
-                if notification as String == kAXUIElementDestroyedNotification {
+                if notification as String == kAXWindowMiniaturizedNotification {
+                    service.minimizationChanged?(id, true)
+                } else if notification as String == kAXWindowDeminiaturizedNotification {
+                    service.minimizationChanged?(id, false)
+                } else if notification as String == kAXUIElementDestroyedNotification {
                     service.windowDestroyed?(id)
                 } else if notification as String == kAXTitleChangedNotification {
                     service.titleChanged?(id)

@@ -88,6 +88,14 @@ enum WindowPanelChecks {
                 }
             }
             panel.showHeader(behind: CGWindowID(member.windowNumber))
+            panel.groupMinimized = true
+            panel.showHeader(behind: CGWindowID(member.windowNumber))
+            if panel.isVisible || panel.isMiniaturized || panel.styleMask.contains(.miniaturizable) {
+                failures.append("a minimized group must hide its header without a Dock window")
+            }
+            panel.groupMinimized = false
+            panel.showHeader(behind: CGWindowID(member.windowNumber))
+            if !panel.isVisible { failures.append("the restored group must show its header") }
             checkHeader("header overlaps the app or has expanded beyond its fixed height")
             panel.orderFrontRegardless()
             checkHeader("front ordering can cover app content")

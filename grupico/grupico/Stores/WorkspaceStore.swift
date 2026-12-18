@@ -216,7 +216,6 @@ final class WorkspaceStore {
     }
 
     func show(_ group: Ventanica) {
-        if controllers[group.id]?.window?.isMiniaturized == true { controllers[group.id]?.window?.deminiaturize(nil) }
         controllers[group.id]?.present()
     }
 
