@@ -13,6 +13,7 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   -o "$ROOT_DIR/build/tests/WindowStackChecks"
 "$ROOT_DIR/build/tests/WindowStackChecks"
 xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
+  "$ROOT_DIR/grupico/grupico/Support/WindowGeometry.swift" \
   "$ROOT_DIR/grupico/grupico/Support/TabStripLayout.swift" \
   "$ROOT_DIR/tests/TabStripLayoutChecks.swift" \
   -o "$ROOT_DIR/build/tests/TabStripLayoutChecks"

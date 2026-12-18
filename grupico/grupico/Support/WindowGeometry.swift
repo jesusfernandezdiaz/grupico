@@ -29,7 +29,7 @@ nonisolated enum WindowGeometry {
     }
 
     // Keep the visual inset outside the panel so it cannot intercept clicks.
-    private static let tabOffset: CGFloat = 24
+    static let tabOffset: CGFloat = 24
 
     static func tabPanel(above content: CGRect, stripWidth: CGFloat) -> CGRect {
         var panel = headerFrame(above: content)

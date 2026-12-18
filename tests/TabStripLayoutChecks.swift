@@ -25,6 +25,24 @@ enum TabStripLayoutChecks {
             }
         }
 
+        precondition(TabStripLayout.pickupProgress(elapsed: 0) == 0)
+        precondition(TabStripLayout.pickupProgress(elapsed: 0.10) == 0.5)
+        precondition(TabStripLayout.pickupProgress(elapsed: 0.20) == 1)
+        precondition(TabStripLayout.pickupProgress(elapsed: 2) == 1)
+
+        let group = CGRect(x: -950, y: 120, width: 600, height: 480)
+        let tab = CGRect(x: -800, y: 572, width: 160, height: 28)
+        for (dx, expectedX) in [(-900, -926), (0, -800), (47, -753), (900, -534)] {
+            let dragged = TabStripLayout.draggedFrame(tab, translationX: CGFloat(dx), in: group)
+            precondition(dragged == CGRect(x: CGFloat(expectedX), y: tab.minY, width: tab.width, height: tab.height))
+        }
+        let tight = CGRect(x: 10, y: 0, width: 180, height: 600)
+        let centered = TabStripLayout.draggedFrame(tab, translationX: 2000, in: tight)
+        precondition(centered.midX == tight.midX && centered.width == tab.width)
+        let narrow = CGRect(x: 10, y: 0, width: 130, height: 600)
+        let clipped = TabStripLayout.draggedFrame(tab, translationX: 2000, in: narrow)
+        precondition(clipped.minX == narrow.minX && clipped.maxX == narrow.maxX)
+
         let widths: [CGFloat] = [100, 160, 80]
         let compact = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 120)
         precondition(compact.tabs.map(\.minX) == [0, 90, 240])
@@ -45,21 +63,52 @@ enum TabStripLayoutChecks {
                 }
                 // A stationary pointer in the open slot must never toggle the
                 // gap back and forth as its neighbors move out of the way.
-                precondition(TabStripLayout.insertionIndex(centerX: plan.gap!.midX,
+                precondition(TabStripLayout.insertionIndex(pointerX: plan.gap!.midX,
                                                            frames: plan.tabs, current: index) == index)
             }
         }
 
 
+        // A wide preview cannot center over a narrow edge tab, but the
+        // pointer can reach either end independently of the grab offset.
+        let wide = TabStripLayout.frames(widths: [88, 88], gapIndex: 1, gapWidth: 280)
+        precondition(TabStripLayout.insertionIndex(pointerX: 10, frames: wide.tabs, current: 1) == 0)
+        precondition(TabStripLayout.insertionIndex(pointerX: wide.width - 10, frames: wide.tabs, current: 1) == 2)
+
         let open = TabStripLayout.frames(widths: widths, gapIndex: 2, gapWidth: 120)
-        precondition(TabStripLayout.insertionIndex(centerX: 306, frames: open.tabs, current: 2) == 2)
-        let left = TabStripLayout.insertionIndex(centerX: 146, frames: open.tabs, current: 2)
+        precondition(TabStripLayout.insertionIndex(pointerX: 306, frames: open.tabs, current: 2) == 2)
+        let left = TabStripLayout.insertionIndex(pointerX: 146, frames: open.tabs, current: 2)
         precondition(left == 1)
         let shifted = TabStripLayout.frames(widths: widths, gapIndex: left, gapWidth: 120)
-        precondition(TabStripLayout.insertionIndex(centerX: 146, frames: shifted.tabs, current: left) == left)
-        precondition(TabStripLayout.insertionIndex(centerX: -100, frames: open.tabs, current: 2) == 0)
-        precondition(TabStripLayout.insertionIndex(centerX: 1000, frames: open.tabs, current: 2) == widths.count)
-        precondition(TabStripLayout.insertionIndex(centerX: 20, frames: [], current: nil) == 0)
+        precondition(TabStripLayout.insertionIndex(pointerX: 146, frames: shifted.tabs, current: left) == left)
+        precondition(TabStripLayout.insertionIndex(pointerX: -100, frames: open.tabs, current: 2) == 0)
+        precondition(TabStripLayout.insertionIndex(pointerX: 1000, frames: open.tabs, current: 2) == widths.count)
+        precondition(TabStripLayout.insertionIndex(pointerX: 20, frames: [], current: nil) == 0)
+        // The resting overlap is 10 pt. A 160 pt neighbor moves at 40 pt.
+        let first = TabStripLayout.frames(widths: [160], gapIndex: 0, gapWidth: 100)
+        let last = TabStripLayout.frames(widths: [160], gapIndex: 1, gapWidth: 100)
+        var order = TabStripLayout.DragOrder(pointerX: 50)
+        func move(_ dx: CGFloat, from index: Int) -> Int {
+            order.index(pointerX: 50 + dx, dragged: first.gap!.offsetBy(dx: dx, dy: 0),
+                        frames: index == 0 ? first.tabs : last.tabs, current: index)
+        }
+        precondition(move(29, from: 0) == 0)
+        precondition(move(30, from: 0) == 1)
+        precondition(move(30, from: 1) == 1)
+        precondition(move(26, from: 1) == 1)
+        precondition(move(22, from: 1) == 0)
+        order = TabStripLayout.DragOrder(pointerX: 200)
+        precondition(move(121, from: 1) == 1)
+        precondition(move(120, from: 1) == 0)
+
+        // Pointer reaches an edge even if the constrained preview cannot.
+        var edge = TabStripLayout.DragOrder(pointerX: 200)
+        precondition(edge.index(pointerX: 5, dragged: wide.gap!, frames: wide.tabs, current: 1) == 0)
+        edge = TabStripLayout.DragOrder(pointerX: 200)
+        precondition(edge.index(pointerX: wide.width, dragged: wide.gap!, frames: wide.tabs, current: 1) == 2)
+        var fast = TabStripLayout.DragOrder(pointerX: 0)
+        precondition(fast.index(pointerX: 400, dragged: tab.offsetBy(dx: 1200, dy: 0),
+                                frames: compact.tabs, current: 0) == widths.count)
         let empty = TabStripLayout.frames(widths: [], gapIndex: 0, gapWidth: 120)
         precondition(empty.tabs.isEmpty && empty.gap?.width == 120)
         print("Tab strip checks passed: widths, gaps, boundary crossing and stable variable-width insertion.")

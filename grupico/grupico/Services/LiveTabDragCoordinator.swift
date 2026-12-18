@@ -14,9 +14,11 @@ final class LiveTabDragCoordinator {
 
     func track(_ cell: NativeTabCell, from source: NativeTabStripView, mouseDown: CGPoint) {
         guard activeWindowID == nil, let store, let sourceWindow = source.window,
+              let groupFrame = store.controller(for: source.group.id)?.groupFrame,
               let payload = store.beginTabDrag(for: cell.member, in: source.group) else { return }
         let frame = sourceWindow.convertToScreen(cell.convert(cell.bounds, to: nil))
-        let grab = CGPoint(x: mouseDown.x - frame.minX, y: mouseDown.y - frame.minY)
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let initialFrame = animate ? frame : TabStripLayout.draggedFrame(frame, translationX: 0, in: groupFrame)
         let originalIndex = source.group.windows.firstIndex { $0.id == cell.member.id } ?? 0
         activeWindowID = cell.member.id
         (sourceWindow as? VentanicaPanel)?.suppressActivationForMouseSequence()
@@ -28,7 +30,7 @@ final class LiveTabDragCoordinator {
         }
         source.showGap(at: originalIndex, width: frame.width, animated: false)
 
-        let floating = LiveTabDragPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+        let floating = LiveTabDragPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered, defer: false)
         floating.isReleasedWhenClosed = false
         floating.isOpaque = false
@@ -41,7 +43,7 @@ final class LiveTabDragCoordinator {
         floating.collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
         // Move the actual hosting view into this temporary window. There is no
         // bitmap, pasteboard drag image, duplicate tab, or second SwiftUI pill.
-        cell.frame = CGRect(origin: .zero, size: frame.size)
+        cell.frame = CGRect(origin: .zero, size: initialFrame.size)
         cell.isLifted = true
         floating.contentView = cell
         floating.orderFrontRegardless()
@@ -50,28 +52,37 @@ final class LiveTabDragCoordinator {
             if event.keyCode == 53 { MainActor.assumeIsolated { self?.cancel() } }
         }
 
-        var destination: NativeTabStripView? = source
+        var order = TabStripLayout.DragOrder(pointerX: source.documentX(at: mouseDown))
+        var destination = source
         var insertion: TabInsertionPoint = .end
         var released = false
-        var lastUpdate = ProcessInfo.processInfo.systemUptime
+        let pickupStart = ProcessInfo.processInfo.systemUptime
+        var lastUpdate = pickupStart
         func updatePosition() {
             let now = ProcessInfo.processInfo.systemUptime
             let scrollDistance = CGFloat(min(0.05, max(0, now - lastUpdate)) * 480)
             lastUpdate = now
             let point = NSEvent.mouseLocation
-            floating.setFrameOrigin(CGPoint(x: point.x - grab.x, y: point.y - grab.y))
-            let target = targetStrip(at: point, excluding: CGWindowID(floating.windowNumber), store: store)
+            let dx = point.x - mouseDown.x
+            let targetFrame = TabStripLayout.draggedFrame(frame, translationX: dx, in: groupFrame)
+            let progress = animate ? TabStripLayout.pickupProgress(elapsed: now - pickupStart) : 1
+            var dragged = targetFrame
+            dragged.origin.x = initialFrame.minX + (targetFrame.minX - initialFrame.minX) * progress
+            dragged.size.width = initialFrame.width + (targetFrame.width - initialFrame.width) * progress
+            if floating.frame != dragged { floating.setFrame(dragged, display: true) }
+
+            // Leaving the header vertically still reorders the source. Only
+            // an explicit hit on another strip changes the drop destination.
+            let target = targetStrip(at: point, excluding: CGWindowID(floating.windowNumber), store: store) ?? source
             if target !== destination {
-                destination?.showGap(at: nil, width: 0)
+                destination.showGap(at: nil, width: 0)
                 destination = target
             }
-            if let destination {
-                destination.scrollToward(point, distance: scrollDistance)
-                let center = CGPoint(x: point.x - grab.x + frame.width / 2, y: point.y)
-                let slot = destination.insertionPoint(at: center)
-                destination.showGap(at: slot.index, width: frame.width)
-                insertion = slot.point
-            }
+            destination.scrollToward(point, distance: scrollDistance)
+            let slot = destination.insertionPoint(at: point, preview: destination === source ? targetFrame : nil,
+                                                  order: &order)
+            destination.showGap(at: slot.index, width: frame.width)
+            insertion = slot.point
         }
         while !cancelled {
             updatePosition()
@@ -90,22 +101,43 @@ final class LiveTabDragCoordinator {
         if let escape { NSEvent.removeMonitor(escape) }
         NSCursor.pop()
         if released, !cancelled { updatePosition() }
-        if released, !cancelled, let destination, store.canDropTab(in: destination.group) {
-            _ = store.dropTab(payload, into: destination.group.id, at: insertion)
-        }
+        let committed = released && !cancelled && store.canDropTab(in: destination.group)
+            && store.dropTab(payload, into: destination.group.id, at: insertion)
         store.finishTabDrag()
+        let landing = committed ? destination : source
+        if !committed {
+            if destination !== source { destination.showGap(at: nil, width: 0) }
+            source.showGap(at: originalIndex, width: frame.width)
+        }
+
+        // Keep the actual cell in its panel until it reaches the slot. The
+        // strip clips its children, so adopting it earlier would cut off travel.
+        if animate, let slot = landing.gapOnScreen, slot != floating.frame {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.30
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.25, 1)
+                floating.animator().setFrame(slot, display: true)
+            } completionHandler: { [self] in
+                MainActor.assumeIsolated { finishLanding(cell, floating: floating) }
+            }
+        } else {
+            finishLanding(cell, floating: floating)
+        }
+    }
+
+    private func finishLanding(_ cell: NativeTabCell, floating: LiveTabDragPanel) {
         activeWindowID = nil
         floating.contentView = nil
         cell.removeFromSuperview()
         cell.isLifted = false
-        for strip in strips.allObjects { strip.showGap(at: nil, width: 0, animated: false) }
         // The transaction may reject a transfer or close the empty source. Find
         // the actual owner after committing so cancellation and rollback both
         // reinsert this same view into the correct original position.
-        if let owner = store.groups.first(where: { $0.windows.contains { $0.id == cell.member.id } }),
+        if let owner = store?.groups.first(where: { $0.windows.contains { $0.id == cell.member.id } }),
            let strip = strips.allObjects.first(where: { $0.group.id == owner.id && $0.window != nil }) {
             strip.adopt(cell)
         }
+        for strip in strips.allObjects { strip.showGap(at: nil, width: 0, animated: false) }
         floating.close()
     }
 

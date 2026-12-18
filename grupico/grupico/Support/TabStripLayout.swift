@@ -23,14 +23,75 @@ nonisolated enum TabStripLayout {
         return min(280, max(88, textWidth + 30 + iconWidth + (controls.closeButton ? 27 : 0)))
     }
 
-    // Once a gap is open, cross a neighboring tab's center before moving it.
+    // Ease into pointer tracking only during pickup, then follow it exactly.
+    static func pickupProgress(elapsed: Double) -> CGFloat {
+        let t = min(1, max(0, elapsed / 0.20))
+        return t * t * (3 - 2 * t)
+    }
+
+    static func draggedFrame(_ tab: CGRect, translationX: CGFloat, in group: CGRect) -> CGRect {
+        let width = min(tab.width, group.width)
+        let margin = min(WindowGeometry.tabOffset, (group.width - width) / 2)
+        let x = min(max(group.minX + margin, tab.minX + translationX), group.maxX - margin - width)
+        return CGRect(x: x, y: tab.minY, width: width, height: tab.height)
+    }
+
+    // After a swap the neighbor slides underneath the dragged tab. Require
+    // deliberate travel back from the furthest pointer position to swap back.
+    nonisolated struct DragOrder {
+        private var previous: CGFloat
+        private var reversalAnchor: CGFloat?
+        private var swappedRight = false
+
+        init(pointerX: CGFloat) { previous = pointerX }
+
+        mutating func index(pointerX: CGFloat, dragged: CGRect, frames: [CGRect], current: Int) -> Int {
+            let start = min(max(0, current), frames.count)
+            guard pointerX != previous else { return start }
+            let right = pointerX > previous
+            previous = pointerX
+            if let anchor = reversalAnchor {
+                if right == swappedRight {
+                    reversalAnchor = right ? max(anchor, pointerX) : min(anchor, pointerX)
+                } else {
+                    let travel = right ? pointerX - anchor : anchor - pointerX
+                    guard travel >= 8 else { return start }
+                    reversalAnchor = nil
+                }
+            }
+
+            var index = start
+            if right {
+                while index < frames.count {
+                    let neighbor = frames[index]
+                    guard dragged.maxX >= neighbor.minX + neighbor.width * 0.25
+                            || (index == frames.count - 1 && pointerX >= neighbor.midX) else { break }
+                    index += 1
+                }
+            } else {
+                while index > 0 {
+                    let neighbor = frames[index - 1]
+                    guard dragged.minX <= neighbor.maxX - neighbor.width * 0.25
+                            || (index == 1 && pointerX <= neighbor.midX) else { break }
+                    index -= 1
+                }
+            }
+            if index != start {
+                reversalAnchor = pointerX
+                swappedRight = right
+            }
+            return index
+        }
+    }
+
+    // A transfer from another group has no local preview. Use the pointer.
     // Computing a fresh insertion from compact positions would oscillate when
     // the gap itself pushes a neighboring tab across the mouse position.
-    static func insertionIndex(centerX: CGFloat, frames: [CGRect], current: Int?) -> Int {
-        guard let current else { return frames.firstIndex { centerX < $0.midX } ?? frames.count }
+    static func insertionIndex(pointerX: CGFloat, frames: [CGRect], current: Int?) -> Int {
+        guard let current else { return frames.firstIndex { pointerX < $0.midX } ?? frames.count }
         var index = min(max(0, current), frames.count)
-        while index > 0, centerX < frames[index - 1].midX { index -= 1 }
-        while index < frames.count, centerX > frames[index].midX { index += 1 }
+        while index > 0, pointerX < frames[index - 1].midX { index -= 1 }
+        while index < frames.count, pointerX > frames[index].midX { index += 1 }
         return index
     }
 

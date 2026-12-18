@@ -29,6 +29,7 @@ final class NativeTabStripView: NSView {
     private var members: [ManagedWindow] = []
     private var exiting = Set<CGWindowID>()
     private var gapIndex: Int?
+    private var gapFrame: CGRect?
     private var gapWidth: CGFloat = 0
     private var stripWidth: CGFloat = 0
     private var layoutFrames: [CGRect] = []
@@ -155,6 +156,9 @@ final class NativeTabStripView: NSView {
     }
 
     func adopt(_ cell: NativeTabCell) {
+        // Replace the gap in one layout pass so scrolling keeps its offset.
+        gapIndex = nil
+        gapWidth = 0
         cell.removeFromSuperview()
         cell.strip = self
         cell.autoresizingMask = []
@@ -171,10 +175,27 @@ final class NativeTabStripView: NSView {
         relayout(animated: animated)
     }
 
-    func insertionPoint(at screenCenter: CGPoint) -> (index: Int, point: TabInsertionPoint) {
+    var gapOnScreen: CGRect? {
+        guard let window, let gapFrame else { return nil }
+        return window.convertToScreen(document.convert(gapFrame, to: nil))
+    }
+
+    func documentX(at screenPoint: CGPoint) -> CGFloat {
+        guard let window else { return screenPoint.x }
+        return document.convert(window.convertPoint(fromScreen: screenPoint), from: nil).x
+    }
+
+    func insertionPoint(at screenPointer: CGPoint, preview: CGRect?, order: inout TabStripLayout.DragOrder) -> (index: Int, point: TabInsertionPoint) {
         guard let window else { return (0, .end) }
-        let local = document.convert(window.convertPoint(fromScreen: screenCenter), from: nil)
-        let index = TabStripLayout.insertionIndex(centerX: local.x, frames: layoutFrames, current: gapIndex)
+        let x = documentX(at: screenPointer)
+        let index: Int
+        if let preview, let gapIndex {
+            let local = document.convert(window.convertFromScreen(preview), from: nil)
+            index = order.index(pointerX: x, dragged: local, frames: layoutFrames, current: gapIndex)
+        } else {
+            index = TabStripLayout.insertionIndex(pointerX: x, frames: layoutFrames, current: gapIndex)
+            order = TabStripLayout.DragOrder(pointerX: x)
+        }
         let cells = orderedCells
         return (index, index < cells.count ? .before(cells[index].member.id) : .end)
     }
@@ -195,6 +216,7 @@ final class NativeTabStripView: NSView {
         let cells = orderedCells
         let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth)
         layoutFrames = plan.tabs
+        gapFrame = plan.gap
         if stripWidth != plan.width {
             stripWidth = plan.width
             // Resize outside SwiftUI layout and ignore superseded drag gaps.
@@ -205,7 +227,7 @@ final class NativeTabStripView: NSView {
         }
         document.setFrameSize(NSSize(width: max(scrollView.contentSize.width, plan.width), height: 28))
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = animated && window != nil ? 0.14 : 0
+            context.duration = animated && window != nil ? 0.30 : 0
             context.allowsImplicitAnimation = true
             for (cell, frame) in zip(cells, plan.tabs) {
                 if !animated { cell.layer?.removeAllAnimations() }
