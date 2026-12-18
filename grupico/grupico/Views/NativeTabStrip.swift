@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct NativeTabStrip: NSViewRepresentable {
+    @AppStorage("showTabIcon") private var showTabIcon = true
     let group: Ventanica
     let windows: [ManagedWindow]
     let selectedID: CGWindowID
@@ -15,7 +16,7 @@ struct NativeTabStrip: NSViewRepresentable {
 
     func updateNSView(_ view: NativeTabStripView, context: Context) {
         view.onFramesChanged = onFramesChanged
-        view.configure(windows: windows, selectedID: selectedID, tint: tint)
+        view.configure(windows: windows, selectedID: selectedID, tint: tint, showTabIcon: showTabIcon)
     }
 }
 
@@ -83,7 +84,10 @@ final class NativeTabStripView: NSView {
         publishFrames()
     }
 
-    func configure(windows: [ManagedWindow], selectedID: CGWindowID, tint: NSColor?) {
+    private(set) var showTabIcon = true
+
+    func configure(windows: [ManagedWindow], selectedID: CGWindowID, tint: NSColor?, showTabIcon: Bool) {
+        self.showTabIcon = showTabIcon
         let previousIDs = members.map(\.id)
         let previousWidths = orderedCells.map(\.preferredWidth)
         members = windows
@@ -128,7 +132,7 @@ final class NativeTabStripView: NSView {
         cell.autoresizingMask = []
         cells[cell.member.id] = cell
         document.addSubview(cell)
-        configure(windows: group.windows, selectedID: group.selectedID, tint: group.tintColor)
+        configure(windows: group.windows, selectedID: group.selectedID, tint: group.tintColor, showTabIcon: showTabIcon)
         relayout(animated: false)
     }
 
@@ -213,11 +217,13 @@ final class NativeTabCell: NSView {
     private var tint: NSColor?
     private var renderedGroupID: UUID
     var isLifted = false { didSet { needsDisplay = true } }
-    var preferredWidth: CGFloat { Self.preferredWidth(for: member) }
+    private var showsIcon: Bool
+    var preferredWidth: CGFloat { Self.preferredWidth(for: member, showsIcon: showsIcon) }
 
-    static func preferredWidth(for member: ManagedWindow) -> CGFloat {
+    static func preferredWidth(for member: ManagedWindow, showsIcon: Bool) -> CGFloat {
         let text = member.tabName as NSString
-        return min(280, max(88, text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width + 82))
+        let width = text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
+        return TabStripLayout.tabWidth(textWidth: width, showsIcon: showsIcon)
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -228,9 +234,10 @@ final class NativeTabCell: NSView {
         self.member = member
         self.selected = selected
         self.tint = tint
+        showsIcon = strip.showTabIcon
         renderedGroupID = strip.group.id
         self.strip = strip
-        hosting = FrameHostingView(rootView: VentanicaTabView(member: member, selected: selected,
+        hosting = FrameHostingView(rootView: VentanicaTabView(showTabIcon: strip.showTabIcon, member: member, selected: selected,
                                                              tint: tint, group: strip.group, store: store))
         super.init(frame: .zero)
         wantsLayer = true
@@ -247,12 +254,14 @@ final class NativeTabCell: NSView {
         guard let strip, let store = strip.store else { return }
         let changed = self.member.title != member.title || self.member.customName != member.customName
             || self.selected != selected || self.tint != tint || renderedGroupID != strip.group.id
+            || showsIcon != strip.showTabIcon
         self.member = member
         self.selected = selected
         self.tint = tint
+        showsIcon = strip.showTabIcon
         renderedGroupID = strip.group.id
         guard changed else { return }
-        hosting.rootView = VentanicaTabView(member: member, selected: selected, tint: tint, group: strip.group, store: store)
+        hosting.rootView = VentanicaTabView(showTabIcon: strip.showTabIcon, member: member, selected: selected, tint: tint, group: strip.group, store: store)
     }
 
     override func layout() { super.layout(); hosting.frame = bounds }

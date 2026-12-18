@@ -3,6 +3,12 @@ import CoreGraphics
 @main
 enum TabStripLayoutChecks {
     static func main() {
+        let withIcon = TabStripLayout.tabWidth(textWidth: 100, showsIcon: true)
+        let withoutIcon = TabStripLayout.tabWidth(textWidth: 100, showsIcon: false)
+        precondition(withIcon == 182 && withoutIcon == 157)
+        precondition(TabStripLayout.tabWidth(textWidth: 5, showsIcon: false) == 88)
+        precondition(TabStripLayout.tabWidth(textWidth: 300, showsIcon: false) == 280)
+
         let widths: [CGFloat] = [100, 160, 80]
         let compact = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 120)
         precondition(compact.tabs.map(\.minX) == [0, 90, 240])

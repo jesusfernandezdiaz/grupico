@@ -1,6 +1,14 @@
 import CoreGraphics
 
 nonisolated enum TabStripLayout {
+    static let iconSize: CGFloat = 18
+    static let iconSpacing: CGFloat = 7
+
+    static func tabWidth(textWidth: CGFloat, showsIcon: Bool) -> CGFloat {
+        let iconWidth = showsIcon ? iconSize + iconSpacing : 0
+        return min(280, max(88, textWidth + 57 + iconWidth))
+    }
+
     // Once a gap is open, cross a neighboring tab's center before moving it.
     // Computing a fresh insertion from compact positions would oscillate when
     // the gap itself pushes a neighboring tab across the mouse position.

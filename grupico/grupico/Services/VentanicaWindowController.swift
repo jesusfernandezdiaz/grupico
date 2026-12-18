@@ -46,7 +46,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         self.store = store
         let content = Self.fittedContentFrame(WindowGeometry.content(in: frame))
         contentSize = content.size
-        let widths = group.windows.map { NativeTabCell.preferredWidth(for: $0) }
+        let showsIcon = UserDefaults.standard.object(forKey: "showTabIcon") as? Bool ?? true
+        let widths = group.windows.map { NativeTabCell.preferredWidth(for: $0, showsIcon: showsIcon) }
         stripWidth = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 0).width
         let headerFrame = WindowGeometry.tabPanel(above: content, stripWidth: stripWidth)
         let window = VentanicaPanel(contentRect: headerFrame,

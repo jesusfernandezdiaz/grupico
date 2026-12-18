@@ -4,11 +4,16 @@ import UniformTypeIdentifiers
 
 struct GrupicoSettings: View {
     let store: WorkspaceStore
+    @AppStorage("showTabIcon") private var showTabIcon = true
 
     var body: some View {
         TabView {
             Color.clear.tabItem { Label("General", systemImage: "gearshape") }
-            Color.clear.tabItem { Label("Apariencia", systemImage: "paintpalette") }
+            Toggle("Mostrar icono en la pestaña", isOn: $showTabIcon)
+                .toggleStyle(.checkbox)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(20)
+                .tabItem { Label("Apariencia", systemImage: "paintpalette") }
             AutomaticGroupingView(store: store)
                 .tabItem { Label("Agrupar automáticamente", systemImage: "rectangle.stack") }
             VStack(alignment: .leading, spacing: 8) {

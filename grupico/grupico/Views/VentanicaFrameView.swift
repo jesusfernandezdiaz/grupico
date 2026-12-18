@@ -22,6 +22,7 @@ struct VentanicaFrameView: View {
 }
 
 struct VentanicaTabView: View {
+    let showTabIcon: Bool
     let member: ManagedWindow
     let selected: Bool
     let tint: NSColor?
@@ -30,8 +31,8 @@ struct VentanicaTabView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 7) {
-                if let icon = member.icon { Image(nsImage: icon).resizable().frame(width: 18, height: 18) }
+            HStack(spacing: TabStripLayout.iconSpacing) {
+                if showTabIcon, let icon = member.icon { Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize) }
                 Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
