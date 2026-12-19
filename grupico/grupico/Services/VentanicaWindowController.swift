@@ -7,6 +7,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     private weak var store: WorkspaceStore?
     private let synchronizer = LiveWindowSynchronizer()
     private let observation = WindowObservation()
+    private var serverObservation: WindowServerMonitor.Subscription?
+    private var lastDirectGeometryUpdate = Date.distantPast
     private var changingFrame = false
     private var closing = false
     private var selecting = false
@@ -91,6 +93,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             self.store?.verifyClosure(of: member)
         }
         observation.setWindows(group.windows)
+        observeSelectedWindow()
 
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -242,6 +245,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             group.selectedID = fallback
         }
         stack.select(group.selectedID, among: group.windows.map(\.id), previous: nil)
+        observeSelectedWindow()
         refreshTitle()
         panel?.showHeader(behind: group.selectedID)
     }
@@ -290,6 +294,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     func pauseSynchronization() {
         layoutRevision += 1
+        serverObservation?.setWindow(nil)
+        lastDirectGeometryUpdate = .distantPast
         followingNativeWindow = false
         lastObservedNativeFrame = nil
         unfittableNativeFrame = nil
@@ -305,6 +311,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         guard !isGroupMinimized, !closing else { return }
         observation.setWindows(group.windows)
         synchronizationPaused = false
+        observeSelectedWindow()
         synchronizer.resume()
         submitLayout()
         startDisplayLoop()
@@ -351,6 +358,17 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         displayLoop.start(for: window)
     }
 
+    private func observeSelectedWindow() {
+        let selected = synchronizationPaused ? nil : group.selected.map { WindowServerMonitor.Window(id: $0.id, pid: $0.pid) }
+        if let serverObservation {
+            serverObservation.setWindow(selected)
+        } else {
+            serverObservation = WindowServerMonitor.shared.observe(selected) { [weak self] id in
+                self?.nativeGeometryChanged(id, direct: true)
+            }
+        }
+    }
+
     func nativeInteractionBegan() {
         guard !headerInteraction, let selected = group.selected,
               selected.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
@@ -373,7 +391,12 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         let mayBeNativeDrag = !headerInteraction && !selecting && NSEvent.pressedMouseButtons & 1 != 0
             && group.selected?.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
         if followingNativeWindow {
-            followNativeGeometry()
+            // Direct events already applied the latest geometry. Resume public
+            // display-rate probing after one actual display interval. A fixed
+            // 33 ms grace could undersample a 60/120 Hz drag between notices.
+            if Date().timeIntervalSince(lastDirectGeometryUpdate) >= displayLoop.frameInterval {
+                followNativeGeometry()
+            }
             if NSEvent.pressedMouseButtons == 0, Date().timeIntervalSince(lastNativeChange) > 0.15 {
                 followingNativeWindow = false
                 lastObservedNativeFrame = nil
@@ -409,15 +432,22 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         startDisplayLoop()
     }
 
-    private func nativeGeometryChanged(_ id: CGWindowID) {
+    private func nativeGeometryChanged(_ id: CGWindowID, direct: Bool = false) {
         guard id == group.selectedID, !closing, !synchronizationPaused, !selecting,
               !changingFrame, !headerInteraction, let window, !window.isMiniaturized,
               !window.inLiveResize, store?.hasAccess == true else { return }
         if followingNativeWindow {
-            lastNativeChange = Date()
-            return
+            if direct {
+                if followNativeGeometry() { lastDirectGeometryUpdate = Date() }
+                submitLayout()
+            } else { lastNativeChange = Date() }
+        } else {
+            nativeGeometryPending = true
+            if direct {
+                beginFollowingNativeWindowIfNeeded()
+                if followingNativeWindow { lastDirectGeometryUpdate = Date() }
+            }
         }
-        nativeGeometryPending = true
         startDisplayLoop()
     }
 
@@ -451,10 +481,10 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         submitLayout()
     }
 
-    private func followNativeGeometry() {
+    @discardableResult private func followNativeGeometry() -> Bool {
         guard let selected = group.selected,
-              let actual = store?.accessibility.windowServerFrame(selected),
-              lastObservedNativeFrame != actual else { return }
+              let actual = store?.accessibility.windowServerFrame(selected) else { return false }
+        guard lastObservedNativeFrame != actual else { return true }
         // Compare successive native frames, not the constrained group frame:
         // a maximized window stays different until we correct it after release.
         // That difference must not keep postponing the correction forever.
@@ -462,6 +492,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         lastNativeChange = Date()
         positionHeader(above: actual)
         lastSubmittedFrame = nil
+        return true
     }
 
     private func differsFromContent(_ actual: CGRect) -> Bool {
@@ -566,6 +597,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         pendingSelection = nil
         pendingActivation = nil
         observation.stop()
+        serverObservation?.stop()
+        serverObservation = nil
         observation.minimizationChanged = nil
         observation.geometryChanged = nil
         observation.focusChanged = nil

@@ -9,6 +9,8 @@ final class FrameUpdateLoop {
 
         @objc func update(_ link: CADisplayLink) {
             guard let owner else { link.invalidate(); return }
+            let interval = link.targetTimestamp - link.timestamp
+            if interval.isFinite && interval > 0 { owner.frameInterval = interval }
             if !owner.tick() { owner.stop() }
         }
     }
@@ -16,6 +18,7 @@ final class FrameUpdateLoop {
     private var displayLink: CADisplayLink?
     private let tick: @MainActor () -> Bool
     var isRunning: Bool { displayLink != nil }
+    private(set) var frameInterval: TimeInterval = 1.0 / 60.0
 
     init(tick: @escaping @MainActor () -> Bool) { self.tick = tick }
 

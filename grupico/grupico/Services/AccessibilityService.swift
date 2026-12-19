@@ -68,6 +68,9 @@ final class AccessibilityService {
     // Read current compositor geometry during a native app drag. This avoids
     // synchronous AX position + size requests on every display tick.
     func windowServerFrame(_ window: ManagedWindow) -> CGRect? {
+        if let frame = WindowServerMonitor.shared.frame(of: .init(id: window.id, pid: window.pid)) {
+            return WindowGeometry.flip(frame, mainScreenHeight: mainScreenHeight)
+        }
         guard let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, window.id) as? [[String: Any]],
               let entry = entries.first,
               entry[kCGWindowNumber as String] as? CGWindowID == window.id,

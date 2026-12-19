@@ -83,14 +83,16 @@ enum LiveSynchronizationChecks {
         precondition(resumed.wait(timeout: .now() + 2) == .success)
         worker.pause()
         precondition(results.snapshot == [0, 500, 502], "Paused workers must not overwrite restored/detached windows")
-        checkIndependentApps(initial)
-        checkSameAppSerialization(initial)
-        print("Live checks passed: move-only updates, stack anchoring, per-app coalescing, slow-app isolation, settlement and pause/resume.")
+        checkIndependentWindows(initial, sameApp: false)
+        checkIndependentWindows(initial, sameApp: true)
+        checkPerWindowSerialization(initial)
+        print("Live checks passed: move-only updates, stack anchoring, per-window coalescing, same-app window independence, settlement and pause/resume.")
     }
 
-    private static func checkIndependentApps(_ initial: CGRect) {
+    private static func checkIndependentWindows(_ initial: CGRect, sameApp: Bool) {
         let slow = LiveWindowSynchronizer.Target(id: 1, element: AXUIElementCreateApplication(100), pid: 100)
-        let fast = LiveWindowSynchronizer.Target(id: 2, element: AXUIElementCreateApplication(200), pid: 200)
+        let fastPID: pid_t = sameApp ? 100 : 200
+        let fast = LiveWindowSynchronizer.Target(id: 2, element: AXUIElementCreateApplication(fastPID), pid: fastPID)
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let fastStarted = DispatchSemaphore(value: 0)
@@ -119,7 +121,7 @@ enum LiveSynchronizationChecks {
         })
         worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [slow, fast], completion: nil))
         precondition(entered.wait(timeout: .now() + 2) == .success)
-        precondition(fastStarted.wait(timeout: .now() + 2) == .success, "One blocked app must not block a different app")
+        precondition(fastStarted.wait(timeout: .now() + 2) == .success, "One blocked window must not block a sibling, including in the same app")
         precondition(worker.isBusy(for: slow.id))
         precondition(!worker.isBusy(for: 999), "An unrelated window must not wait for the slow app")
 
@@ -136,18 +138,23 @@ enum LiveSynchronizationChecks {
                                 targets: [slow, fast], completion: completion))
         }
         precondition(fastCaughtUp.wait(timeout: .now() + 2) == .success,
-                     "The fast app must reach the newest position while the slow app is still blocked")
+                     "The fast window must reach the newest position while a sibling is still blocked")
         precondition(settled.wait(timeout: .now()) == .timedOut, "Settlement must wait for every app")
         release.signal()
         precondition(settled.wait(timeout: .now() + 2) == .success)
+        let fastWriteCount = fastWrites.snapshot.count
+        let unchanged = DispatchSemaphore(value: 0)
+        worker.submit(.init(frame: initial.offsetBy(dx: 500, dy: 0), mainScreenHeight: 1080,
+                            targets: [slow, fast], completion: { _ in unchanged.signal() }))
+        precondition(unchanged.wait(timeout: .now() + 2) == .success)
         worker.pause()
         precondition(slowWrites.snapshot == [0, 500], "A slow app must discard all intermediate positions")
         precondition(fastWrites.snapshot.last == 500)
+        precondition(fastWrites.snapshot.count == fastWriteCount, "Unchanged frames must not create additional AX writes")
     }
 
-    private static func checkSameAppSerialization(_ initial: CGRect) {
+    private static func checkPerWindowSerialization(_ initial: CGRect) {
         let first = LiveWindowSynchronizer.Target(id: 10, element: AXUIElementCreateApplication(300), pid: 300)
-        let second = LiveWindowSynchronizer.Target(id: 11, element: AXUIElementCreateApplication(300), pid: 300)
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let completed = DispatchSemaphore(value: 0)
@@ -160,16 +167,17 @@ enum LiveSynchronizationChecks {
             }
             return true
         }, readFrame: { _, _ in initial })
-        worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [first, second], completion: nil))
+        worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [first], completion: nil))
         precondition(entered.wait(timeout: .now() + 2) == .success)
-        precondition(writes.snapshot == [10], "Windows in the same process must keep ordered AX writes")
+        precondition(writes.snapshot == [10])
         worker.invalidate(first.id)
         worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [first], completion: { _ in
             completed.signal()
         }))
+        precondition(completed.wait(timeout: .now()) == .timedOut, "Writes to one window must never overlap")
         release.signal()
         precondition(completed.wait(timeout: .now() + 2) == .success)
         worker.pause()
-        precondition(writes.snapshot == [10, 11, 10], "Invalidation must take effect before the next layout, even inside a busy drain")
+        precondition(writes.snapshot == [10, 10], "Invalidation must take effect before the next layout, even inside a busy drain")
     }
 }

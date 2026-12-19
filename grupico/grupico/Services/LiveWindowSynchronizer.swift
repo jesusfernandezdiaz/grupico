@@ -2,8 +2,8 @@ import ApplicationServices
 import Foundation
 import CoreGraphics
 
-// Each app has a serial worker with at most one in-flight and one pending
-// (newest) layout. An unresponsive app cannot hold back the other apps' frames.
+// Each window has one serial worker and one pending (newest) layout. Windows
+// in the same app must not wait for each other's AX replies during a drag.
 nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
     struct Target: @unchecked Sendable {
         let id: CGWindowID
@@ -21,7 +21,7 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
     typealias FrameReader = @Sendable (Target, CGFloat) -> CGRect?
 
     private let lock = NSLock()
-    private var workers: [pid_t: Worker] = [:]
+    private var workers: [CGWindowID: Worker] = [:]
     private var enabled = true
     private let writeFrame: FrameWriter
     private let readFrame: FrameReader
@@ -44,30 +44,35 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
     func isBusy(for id: CGWindowID) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return workers.values.contains { $0.isBusy(for: id) }
+        return workers[id]?.isBusy ?? false
     }
 
     func submit(_ request: Request) {
         lock.lock()
         defer { lock.unlock() }
         guard enabled else { return }
-        var byPID = Dictionary(grouping: request.targets, by: \.pid)
+        var byWindow = Dictionary(grouping: request.targets, by: \.id)
         // Empty layouts still serialize their completion (also used by checks).
-        if byPID.isEmpty { byPID[0] = [] }
-        let settlement = request.completion.map {
-            Settlement(count: byPID.count, anchorPID: request.targets.first?.pid ?? 0, completion: $0)
+        if byWindow.isEmpty { byWindow[0] = [] }
+        // Release idle workers for windows no longer in the layout. Membership
+        // changes pause/drain first; no detached window may keep pending writes.
+        for id in Array(workers.keys) where byWindow[id] == nil && workers[id]?.isBusy == false {
+            workers.removeValue(forKey: id)
         }
-        for (pid, targets) in byPID {
+        let settlement = request.completion.map {
+            Settlement(count: byWindow.count, anchorID: request.targets.first?.id ?? 0, completion: $0)
+        }
+        for (id, targets) in byWindow {
             let worker: Worker
-            if let existing = workers[pid] {
+            if let existing = workers[id] {
                 worker = existing
             } else {
-                worker = Worker(pid: pid, writeFrame: writeFrame, readFrame: readFrame)
-                workers[pid] = worker
+                worker = Worker(id: id, writeFrame: writeFrame, readFrame: readFrame)
+                workers[id] = worker
             }
             let completion: (@Sendable (CGRect?) -> Void)?
             if let settlement {
-                completion = { actual in settlement.finish(pid: pid, actual: actual) }
+                completion = { actual in settlement.finish(id: id, actual: actual) }
             } else { completion = nil }
             worker.submit(.init(frame: request.frame, mainScreenHeight: request.mainScreenHeight,
                                 targets: targets, completion: completion))
@@ -79,7 +84,7 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
         lock.lock()
         enabled = false
         let allWorkers = Array(workers.values)
-        // Cancel every app before waiting for any IPC already in flight.
+        // Cancel every window before waiting for any IPC already in flight.
         for worker in allWorkers { worker.suspend() }
         lock.unlock()
         for worker in allWorkers { worker.drainAndClear() }
@@ -97,30 +102,30 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
     func invalidate(_ id: CGWindowID) {
         lock.lock()
         defer { lock.unlock() }
-        for worker in workers.values { worker.invalidate(id) }
+        workers[id]?.invalidate(id)
     }
 
-    // Settling still waits for all apps and respects the largest accepted size.
-    // The selected app supplies the origin, regardless of completion order.
+    // Settling waits for all windows and respects the largest accepted size.
+    // The selected window supplies the origin, regardless of completion order.
     nonisolated private final class Settlement: @unchecked Sendable {
         private let lock = NSLock()
         private var remaining: Int
-        private var frames: [pid_t: CGRect] = [:]
-        private let anchorPID: pid_t
+        private var frames: [CGWindowID: CGRect] = [:]
+        private let anchorID: CGWindowID
         private let completion: @Sendable (CGRect?) -> Void
 
-        init(count: Int, anchorPID: pid_t, completion: @escaping @Sendable (CGRect?) -> Void) {
+        init(count: Int, anchorID: CGWindowID, completion: @escaping @Sendable (CGRect?) -> Void) {
             remaining = count
-            self.anchorPID = anchorPID
+            self.anchorID = anchorID
             self.completion = completion
         }
 
-        func finish(pid: pid_t, actual: CGRect?) {
+        func finish(id: CGWindowID, actual: CGRect?) {
             lock.lock()
-            frames[pid] = actual
+            frames[id] = actual
             remaining -= 1
             let finished = remaining == 0
-            var combined = frames[anchorPID]
+            var combined = frames[anchorID]
             if var result = combined {
                 for frame in frames.values {
                     result.size.width = max(result.width, frame.width)
@@ -138,7 +143,6 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
         private let lock = NSLock()
         private var pending: Request?
         private var running = false
-        private var activeTargets = Set<CGWindowID>()
         private var enabled = true
         private var generation = 0
         private var invalidated = Set<CGWindowID>()
@@ -146,8 +150,8 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
         private let writeFrame: FrameWriter
         private let readFrame: FrameReader
 
-        init(pid: pid_t, writeFrame: @escaping FrameWriter, readFrame: @escaping FrameReader) {
-            queue = DispatchQueue(label: "dev.ventanicas.window-layout.\(pid)", qos: .userInteractive)
+        init(id: CGWindowID, writeFrame: @escaping FrameWriter, readFrame: @escaping FrameReader) {
+            queue = DispatchQueue(label: "dev.ventanicas.window-layout.\(id)", qos: .userInteractive)
             self.writeFrame = writeFrame
             self.readFrame = readFrame
         }
@@ -156,12 +160,6 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
             lock.lock()
             defer { lock.unlock() }
             return running
-        }
-
-        func isBusy(for id: CGWindowID) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return activeTargets.contains(id) || pending?.targets.contains(where: { $0.id == id }) == true
         }
 
         func submit(_ request: Request) {
@@ -205,12 +203,10 @@ nonisolated final class LiveWindowSynchronizer: @unchecked Sendable {
                 guard enabled, let request = pending else {
                     pending = nil
                     running = false
-                    activeTargets.removeAll()
                     lock.unlock()
                     return
                 }
                 pending = nil
-                activeTargets = Set(request.targets.map(\.id))
                 let requestGeneration = generation
                 let forget = invalidated
                 invalidated.removeAll()
