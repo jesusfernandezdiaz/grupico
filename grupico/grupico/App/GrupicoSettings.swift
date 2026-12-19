@@ -17,8 +17,8 @@ struct GrupicoSettings: View {
             .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettingsView()
                 .tabItem { Label("Apariencia", systemImage: "paintpalette") }
-            AutomaticRenameView(store: store)
-                .tabItem { Label("Renombrar automáticamente", systemImage: "pencil") }
+            TabRulesView(store: store)
+                .tabItem { Label("Reglas de pestañas", systemImage: "list.bullet.rectangle") }
             AutomaticGroupingView(store: store)
                 .tabItem { Label("Agrupar automáticamente", systemImage: "rectangle.stack") }
             VStack(alignment: .leading, spacing: 8) {
@@ -74,7 +74,7 @@ private func settingsRow<Content: View>(_ title: LocalizedStringKey,
     }
 }
 
-private struct AutomaticRenameView: View {
+private struct TabRulesView: View {
     @Bindable var store: WorkspaceStore
     @State private var selection = Set<UUID>()
     private enum Field: Hashable {
@@ -84,12 +84,13 @@ private struct AutomaticRenameView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Si el título de una ventana contiene una palabra clave, su pestaña mostrará el nombre indicado.")
+            Text("Cuando el título de una ventana contenga la palabra clave, cambia el nombre de la pestaña, su color o ambos.")
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Text("Palabra clave").frame(maxWidth: .infinity, alignment: .leading)
                     Text("Nombre de la pestaña").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Color").frame(width: 92, alignment: .leading)
                 }
                 .font(.callout.weight(.medium))
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -100,9 +101,38 @@ private struct AutomaticRenameView: View {
                             TextField("Ej. github.com", text: $rule.keyword)
                                 .accessibilityLabel("Palabra clave")
                                 .focused($focusedField, equals: .keyword(rule.id))
-                            TextField("Ej. GitHub", text: $rule.replacement)
+                            TextField("Sin cambios", text: $rule.replacement)
                                 .accessibilityLabel("Nombre de la pestaña")
                                 .focused($focusedField, equals: .replacement(rule.id))
+                                HStack(spacing: 6) {
+                                    Button {
+                                        selection = [rule.id]
+                                        store.chooseRuleColor(rule)
+                                    } label: {
+                                        if let color = rule.color {
+                                            RoundedRectangle(cornerRadius: 3)
+                                                .fill(Color(nsColor: color.nsColor))
+                                                .frame(width: 42, height: 14)
+                                        } else {
+                                            Text("Elegir…")
+                                        }
+                                    }
+                                    .accessibilityLabel("Elegir color de la pestaña")
+                                    if rule.color != nil {
+                                        Button {
+                                            store.dismissRuleColor(rule.id)
+                                            rule.color = nil
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .help("Quitar color de la regla")
+                                        .accessibilityLabel("Quitar color")
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .frame(width: 92, alignment: .leading)
                         }
                         .textFieldStyle(.roundedBorder)
                         .padding(.vertical, 3)
@@ -126,12 +156,13 @@ private struct AutomaticRenameView: View {
                     selection = [rule.id]
                 } remove: {
                     focusedField = nil
+                    for id in selection { store.dismissRuleColor(id) }
                     store.renameRules.removeAll { selection.contains($0.id) }
                     selection.removeAll()
                 }
             }
             .border(Color(nsColor: .separatorColor))
-            Text("Se aplica la primera coincidencia sin distinguir mayúsculas y minúsculas. Los nombres manuales tienen prioridad.")
+            Text("Se aplica la primera regla que coincida, sin distinguir mayúsculas y minúsculas. Los nombres y colores manuales tienen prioridad.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .onChange(of: focusedField) { _, field in

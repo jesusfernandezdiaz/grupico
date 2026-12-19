@@ -232,7 +232,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         // name restores the current window title rather than the initial one.
         var member = group.windows[index]
         member.title = title
-        member.automaticName = TabRenameRule.match(title, rules: store.renameRules)
+        member.automaticRule = TabRenameRule.match(title, rules: store.renameRules)
         group.windows[index] = member
         if id == group.selectedID { refreshTitle() }
     }

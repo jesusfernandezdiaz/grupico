@@ -35,7 +35,7 @@ final class WorkspaceStore {
             }
             for group in groups {
                 let updated = group.windows.map(namedWindow)
-                if updated.map(\.automaticName) != group.windows.map(\.automaticName) {
+                if updated.map(\.automaticRule) != group.windows.map(\.automaticRule) {
                     group.windows = updated
                     controllers[group.id]?.refreshTitle()
                 }
@@ -45,7 +45,7 @@ final class WorkspaceStore {
 
     private func namedWindow(_ member: ManagedWindow) -> ManagedWindow {
         var window = member
-        window.automaticName = TabRenameRule.match(member.title, rules: renameRules)
+        window.automaticRule = TabRenameRule.match(member.title, rules: renameRules)
         return window
     }
 
@@ -218,6 +218,18 @@ final class WorkspaceStore {
 
     func closeEmptyGroup(_ group: Ventanica) {
         if group.windows.isEmpty { removeFrame(group) }
+    }
+
+    func chooseRuleColor(_ rule: TabRenameRule) {
+        colorPicker.showRule(rule) { [weak self] color in
+            guard let self, let index = self.renameRules.firstIndex(where: { $0.id == rule.id }),
+                  let value = RuleColor(color) else { return }
+            self.renameRules[index].color = value
+        }
+    }
+
+    func dismissRuleColor(_ id: UUID) {
+        colorPicker.dismissRule(id)
     }
 
     func chooseColor(for group: Ventanica, tab: ManagedWindow? = nil) {

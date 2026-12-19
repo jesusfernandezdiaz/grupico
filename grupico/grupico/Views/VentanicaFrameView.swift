@@ -17,6 +17,7 @@ struct VentanicaFrameView: View {
 
 struct VentanicaTabView: View {
     @AppStorage("tabButtonClosesWindow") private var closesWindow = false
+    @Environment(\.colorScheme) private var colorScheme
     let controls: TabControls
     let member: ManagedWindow
     let selected: Bool
@@ -24,12 +25,16 @@ struct VentanicaTabView: View {
     let group: Ventanica
     let store: WorkspaceStore
 
+    private var appearance: TabAppearance {
+        TabAppearance(selected: selected, tint: tint, colorScheme: colorScheme)
+    }
+
     var body: some View {
         GeometryReader { geometry in
             content(width: geometry.size.width)
         }
         .frame(height: 28)
-        .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }))
+        .modifier(appearance)
         .help(member.label)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(member.tabName)
@@ -67,7 +72,8 @@ struct VentanicaTabView: View {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                         .frame(width: TabStripLayout.closeSize, height: TabStripLayout.closeSize).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .foregroundStyle(appearance.contrastingForeground ?? Color(nsColor: .secondaryLabelColor))
                 .help(action)
                 .accessibilityLabel(action)
             }

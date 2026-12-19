@@ -123,9 +123,9 @@ final class NativeTabStripView: NSView {
         for member in windows where member.id != store?.tabDragging.activeWindowID {
             if let cell = cells[member.id] {
                 if exiting.remove(member.id) != nil { entering.append(cell) }
-                cell.configure(member: member, selected: selectedID == member.id, tint: member.tabColor ?? tint)
+                cell.configure(member: member, selected: selectedID == member.id, tint: member.effectiveTabColor ?? tint)
             } else if let store {
-                let cell = NativeTabCell(member: member, selected: selectedID == member.id, tint: member.tabColor ?? tint,
+                let cell = NativeTabCell(member: member, selected: selectedID == member.id, tint: member.effectiveTabColor ?? tint,
                                          strip: self, store: store)
                 cells[member.id] = cell
                 document.addSubview(cell)
@@ -298,7 +298,7 @@ final class NativeTabCell: NSView {
     func configure(member: ManagedWindow, selected: Bool, tint: NSColor?) {
         guard let strip, let store = strip.store else { return }
         let changed = self.member.title != member.title || self.member.customName != member.customName
-            || self.member.automaticName != member.automaticName
+            || self.member.automaticRule != member.automaticRule
             || self.selected != selected || self.tint != tint || renderedGroupID != strip.group.id
             || controls != strip.controls
         self.member = member
