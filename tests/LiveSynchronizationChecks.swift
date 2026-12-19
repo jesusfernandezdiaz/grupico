@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import ApplicationServices
 
 private final class Results: @unchecked Sendable {
     private let lock = NSLock()
@@ -82,6 +83,93 @@ enum LiveSynchronizationChecks {
         precondition(resumed.wait(timeout: .now() + 2) == .success)
         worker.pause()
         precondition(results.snapshot == [0, 500, 502], "Paused workers must not overwrite restored/detached windows")
-        print("Live checks passed: move-only updates, resizing, actual stack anchoring, coalescing 500 positions, pause/resume.")
+        checkIndependentApps(initial)
+        checkSameAppSerialization(initial)
+        print("Live checks passed: move-only updates, stack anchoring, per-app coalescing, slow-app isolation, settlement and pause/resume.")
+    }
+
+    private static func checkIndependentApps(_ initial: CGRect) {
+        let slow = LiveWindowSynchronizer.Target(id: 1, element: AXUIElementCreateApplication(100), pid: 100)
+        let fast = LiveWindowSynchronizer.Target(id: 2, element: AXUIElementCreateApplication(200), pid: 200)
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let fastStarted = DispatchSemaphore(value: 0)
+        let fastCaughtUp = DispatchSemaphore(value: 0)
+        let settled = DispatchSemaphore(value: 0)
+        let slowWrites = Results()
+        let fastWrites = Results()
+        let worker = LiveWindowSynchronizer(writeFrame: { frame, target, _, changes in
+            let value = Int(frame.minX - initial.minX)
+            if target.id == slow.id {
+                slowWrites.append(value)
+                if value == 0 {
+                    entered.signal()
+                    precondition(release.wait(timeout: .now() + 5) == .success)
+                }
+            } else {
+                fastWrites.append(value)
+                if value == 0 { fastStarted.signal() }
+                if value == 500 { fastCaughtUp.signal() }
+            }
+            if value != 0 { precondition(!changes.resizes, "Move-only layouts must keep skipping size IPC") }
+            return true
+        }, readFrame: { target, _ in
+            // The first target (slow) supplies the origin, the other app a larger minimum size.
+            target.id == slow.id ? initial : CGRect(x: 999, y: 999, width: 1000, height: 700)
+        })
+        worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [slow, fast], completion: nil))
+        precondition(entered.wait(timeout: .now() + 2) == .success)
+        precondition(fastStarted.wait(timeout: .now() + 2) == .success, "One blocked app must not block a different app")
+        precondition(worker.isBusy(for: slow.id))
+        precondition(!worker.isBusy(for: 999), "An unrelated window must not wait for the slow app")
+
+        for value in 1...500 {
+            let completion: (@Sendable (CGRect?) -> Void)?
+            if value == 500 {
+                completion = { actual in
+                    precondition(actual == CGRect(origin: initial.origin, size: CGSize(width: 1000, height: 700)),
+                                 "Settlement must preserve the selected origin and every app's minimum size")
+                    settled.signal()
+                }
+            } else { completion = nil }
+            worker.submit(.init(frame: initial.offsetBy(dx: CGFloat(value), dy: 0), mainScreenHeight: 1080,
+                                targets: [slow, fast], completion: completion))
+        }
+        precondition(fastCaughtUp.wait(timeout: .now() + 2) == .success,
+                     "The fast app must reach the newest position while the slow app is still blocked")
+        precondition(settled.wait(timeout: .now()) == .timedOut, "Settlement must wait for every app")
+        release.signal()
+        precondition(settled.wait(timeout: .now() + 2) == .success)
+        worker.pause()
+        precondition(slowWrites.snapshot == [0, 500], "A slow app must discard all intermediate positions")
+        precondition(fastWrites.snapshot.last == 500)
+    }
+
+    private static func checkSameAppSerialization(_ initial: CGRect) {
+        let first = LiveWindowSynchronizer.Target(id: 10, element: AXUIElementCreateApplication(300), pid: 300)
+        let second = LiveWindowSynchronizer.Target(id: 11, element: AXUIElementCreateApplication(300), pid: 300)
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let completed = DispatchSemaphore(value: 0)
+        let writes = Results()
+        let worker = LiveWindowSynchronizer(writeFrame: { _, target, _, _ in
+            writes.append(Int(target.id))
+            if target.id == first.id, writes.snapshot == [10] {
+                entered.signal()
+                precondition(release.wait(timeout: .now() + 5) == .success)
+            }
+            return true
+        }, readFrame: { _, _ in initial })
+        worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [first, second], completion: nil))
+        precondition(entered.wait(timeout: .now() + 2) == .success)
+        precondition(writes.snapshot == [10], "Windows in the same process must keep ordered AX writes")
+        worker.invalidate(first.id)
+        worker.submit(.init(frame: initial, mainScreenHeight: 1080, targets: [first], completion: { _ in
+            completed.signal()
+        }))
+        release.signal()
+        precondition(completed.wait(timeout: .now() + 2) == .success)
+        worker.pause()
+        precondition(writes.snapshot == [10, 11, 10], "Invalidation must take effect before the next layout, even inside a busy drain")
     }
 }

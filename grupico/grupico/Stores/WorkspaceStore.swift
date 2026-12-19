@@ -76,7 +76,7 @@ final class WorkspaceStore {
     private let presentation = DropPresentation()
     private let colorPicker = VentanicaColorPicker()
     private var dragMonitor: WindowDragMonitor?
-    private var focusClickMonitor: Any?
+    private var windowInteractionMonitor: Any?
 
     func start() {
         guard timer == nil else { return }
@@ -90,6 +90,7 @@ final class WorkspaceStore {
         timer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        timer?.tolerance = 0.15
     }
 
     func requestAccess() { accessibility.requestAccess() }
@@ -282,7 +283,7 @@ final class WorkspaceStore {
         timer?.invalidate()
         timer = nil
         dragMonitor?.stop()
-        stopFocusClickMonitor()
+        stopWindowInteractionMonitor()
         presentation.dismiss()
         return true
     }
@@ -310,24 +311,28 @@ final class WorkspaceStore {
         }
     }
 
-    private func startFocusClickMonitor() {
-        guard focusClickMonitor == nil else { return }
-        // A click can raise an already focused window without an AX focus-change
-        // notification. Observe its completion without intercepting the click.
-        focusClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+    private func startWindowInteractionMonitor() {
+        guard windowInteractionMonitor == nil else { return }
+        // Mouse input wakes geometry tracking without a permanent display loop.
+        // Click completion still reconciles focus even without an AX notice.
+        windowInteractionMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, self.hasAccess,
                       let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
                 for group in self.groups where group.windows.contains(where: { $0.pid == pid }) {
-                    self.controllers[group.id]?.scheduleFocusReconciliation()
+                    if event.type == .leftMouseUp {
+                        self.controllers[group.id]?.scheduleFocusReconciliation()
+                    } else {
+                        self.controllers[group.id]?.nativeInteractionBegan()
+                    }
                 }
             }
         }
     }
 
-    private func stopFocusClickMonitor() {
-        if let focusClickMonitor { NSEvent.removeMonitor(focusClickMonitor) }
-        focusClickMonitor = nil
+    private func stopWindowInteractionMonitor() {
+        if let windowInteractionMonitor { NSEvent.removeMonitor(windowInteractionMonitor) }
+        windowInteractionMonitor = nil
     }
 
     private func poll() {
@@ -338,12 +343,12 @@ final class WorkspaceStore {
             updateCreationMonitor()
             if trusted {
                 dragMonitor?.start()
-                startFocusClickMonitor()
+                startWindowInteractionMonitor()
             }
             else {
                 closureTracker = WindowClosureTracker<CGWindowID>()
                 dragMonitor?.stop()
-                stopFocusClickMonitor()
+                stopWindowInteractionMonitor()
                 if !groups.isEmpty { report("Se ha retirado el permiso de Accesibilidad. Actívalo de nuevo para recuperar las ventanas agrupadas.") }
             }
         }

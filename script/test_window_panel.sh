@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCOPE="${1:-all}"
+case "$SCOPE" in
+  all|--display-loop-only) ;;
+  *) echo "Usage: $0 [--display-loop-only]" >&2; exit 2 ;;
+esac
 BUNDLE="$ROOT_DIR/build/tests/WindowPanelChecks.app"
 RESULT="$ROOT_DIR/build/tests/panel-result.txt"
 mkdir -p "$BUNDLE/Contents/MacOS" "$ROOT_DIR/build/ModuleCache"
@@ -26,6 +31,6 @@ cat > "$BUNDLE/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 printf 'PENDING' > "$RESULT"
-/usr/bin/open -W -n "$BUNDLE" --args "$RESULT"
+/usr/bin/open -W -n "$BUNDLE" --args "$RESULT" "$SCOPE"
 cat "$RESULT"
 [[ "$(cat "$RESULT")" == PASS:* ]]

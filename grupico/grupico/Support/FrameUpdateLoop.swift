@@ -1,28 +1,40 @@
-import Foundation
+import AppKit
+import QuartzCore
 
 @MainActor
 final class FrameUpdateLoop {
-    private var timer: Timer?
+    // CADisplayLink retains its target; the target must not retain this loop.
+    @MainActor private final class Driver: NSObject {
+        weak var owner: FrameUpdateLoop?
+
+        @objc func update(_ link: CADisplayLink) {
+            guard let owner else { link.invalidate(); return }
+            if !owner.tick() { owner.stop() }
+        }
+    }
+
+    private var displayLink: CADisplayLink?
     private let tick: @MainActor () -> Bool
-    var isRunning: Bool { timer != nil }
+    var isRunning: Bool { displayLink != nil }
 
     init(tick: @escaping @MainActor () -> Bool) { self.tick = tick }
 
-    func start() {
-        guard timer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if !self.tick() { self.stop() }
-            }
-        }
-        // Continue through AppKit's native drag/resize event-tracking loop.
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+    deinit { displayLink?.invalidate() }
+
+    func start(for window: NSWindow) {
+        guard displayLink == nil else { return }
+        let driver = Driver()
+        driver.owner = self
+        // AppKit follows the window's display, including changes between monitors.
+        let link = window.displayLink(target: driver, selector: #selector(Driver.update(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        // Keep receiving frames inside AppKit's native drag/resize tracking loop.
+        link.add(to: .main, forMode: .common)
+        displayLink = link
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        displayLink?.invalidate()
+        displayLink = nil
     }
 }

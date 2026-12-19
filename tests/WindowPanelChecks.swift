@@ -21,6 +21,14 @@ enum WindowPanelChecks {
             let member = NSWindow(contentRect: rect, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             member.isReleasedWhenClosed = false
             member.orderFront(nil)
+            if CommandLine.arguments.contains("--display-loop-only") {
+                let failures = checkDisplayLoop(for: member)
+                member.close()
+                let result = failures.isEmpty ? "PASS: display-link frames, event tracking, idle stop, wake and teardown" : "FAIL: " + failures.joined(separator: "; ")
+                try? result.write(toFile: output, atomically: true, encoding: .utf8)
+                app.terminate(nil)
+                return
+            }
             let header = WindowGeometry.headerFrame(above: member.frame)
             let panel = VentanicaPanel(contentRect: header, styleMask: VentanicaPanel.frameStyle, backing: .buffered, defer: false)
             panel.setFrame(header, display: false)
@@ -119,6 +127,7 @@ enum WindowPanelChecks {
             checkHeader("header overlaps the app or has expanded beyond its fixed height")
             panel.orderFrontRegardless()
             checkHeader("front ordering can cover app content")
+            failures.append(contentsOf: checkDisplayLoop(for: panel))
             if panel.canBecomeKey || panel.canBecomeMain { failures.append("header can steal app focus") }
             if panel.minSize.height != WindowGeometry.header || panel.maxSize.height != WindowGeometry.header {
                 failures.append("header height is not constrained")
@@ -143,10 +152,60 @@ enum WindowPanelChecks {
             checkHeader("width change expanded the header over the app")
             panel.close()
             member.close()
-            let result = failures.isEmpty ? "PASS: header-only geometry, click delivery, focus and width resizing" : "FAIL: " + failures.joined(separator: "; ")
+            let result = failures.isEmpty ? "PASS: header-only geometry, click delivery, focus, width resizing and display-link event tracking" : "FAIL: " + failures.joined(separator: "; ")
             try? result.write(toFile: output, atomically: true, encoding: .utf8)
             app.terminate(nil)
         }
         app.run()
+    }
+
+    @MainActor private static func checkDisplayLoop(for window: NSWindow) -> [String] {
+        var failures: [String] = []
+        var displayTicks = 0
+        let loop = FrameUpdateLoop { displayTicks += 1; return true }
+        loop.start(for: window)
+        let displayDeadline = Date().addingTimeInterval(2)
+        while displayTicks < 3 && Date() < displayDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        if displayTicks < 3 { failures.append("window display link did not deliver frames") }
+        let beforeTracking = displayTicks
+        let trackingDeadline = Date().addingTimeInterval(1)
+        while displayTicks == beforeTracking && Date() < trackingDeadline {
+            RunLoop.main.run(mode: .eventTracking, before: Date().addingTimeInterval(0.02))
+        }
+        if displayTicks == beforeTracking { failures.append("display link stopped during event tracking") }
+        loop.stop()
+        let stoppedTicks = displayTicks
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        if loop.isRunning || displayTicks != stoppedTicks { failures.append("display link kept running after stop") }
+
+        var automaticTicks = 0
+        let automaticLoop = FrameUpdateLoop { automaticTicks += 1; return false }
+        automaticLoop.start(for: window)
+        let automaticDeadline = Date().addingTimeInterval(1)
+        while automaticLoop.isRunning && Date() < automaticDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        if automaticLoop.isRunning || automaticTicks != 1 { failures.append("display link ignored a completed tick") }
+        // Keep processing main-loop events: idling must remove callbacks, not
+        // merely make each callback do less work.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        if automaticTicks != 1 { failures.append("idle display link still delivers callbacks") }
+        automaticLoop.start(for: window)
+        let wakeDeadline = Date().addingTimeInterval(1)
+        while automaticLoop.isRunning && Date() < wakeDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        if automaticLoop.isRunning || automaticTicks != 2 { failures.append("idle display link did not wake for a new interaction") }
+
+        var orphanTicks = 0
+        var disposableLoop: FrameUpdateLoop? = FrameUpdateLoop { orphanTicks += 1; return true }
+        let releasedLoop = { [weak disposableLoop] in disposableLoop }
+        disposableLoop?.start(for: window)
+        disposableLoop = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        if releasedLoop() != nil || orphanTicks != 0 { failures.append("display link retained its owner or ran after teardown") }
+        return failures
     }
 }

@@ -342,25 +342,36 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         }
         synchronizer.submit(.init(frame: frame,
                                   mainScreenHeight: store.accessibility.mainScreenHeight,
-                                  targets: members.map { .init(id: $0.id, element: $0.element) },
+                                  targets: members.map { .init(id: $0.id, element: $0.element, pid: $0.pid) },
                                   completion: completion))
     }
 
     private func startDisplayLoop() {
-        guard !closing, !synchronizationPaused, store?.hasAccess == true else { return }
-        displayLoop.start()
+        guard !closing, !synchronizationPaused, store?.hasAccess == true, let window else { return }
+        displayLoop.start(for: window)
+    }
+
+    func nativeInteractionBegan() {
+        guard !headerInteraction, let selected = group.selected,
+              selected.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+        // Wake from the input event, before a possibly delayed AX move notice.
+        startDisplayLoop()
     }
 
     private func displayTick() -> Bool {
         guard !closing else { return false }
         guard !synchronizationPaused, let window, !window.isMiniaturized,
-              store?.hasAccess == true else { return true }
+              store?.hasAccess == true else { return false }
         if headerInteraction, NSEvent.pressedMouseButtons == 0, !window.inLiveResize {
             headerInteraction = false
             positionHeader(above: contentFrame)
             scheduleFocusReconciliation()
         }
-        if nativeGeometryPending { beginFollowingNativeWindowIfNeeded() }
+        // AX move notifications can arrive late (or only at the end of a drag).
+        // Probe the selected frontmost app while the mouse is down, without
+        // paying for AX focus IPC on each display frame or polling idle apps.
+        let mayBeNativeDrag = !headerInteraction && !selecting && NSEvent.pressedMouseButtons & 1 != 0
+            && group.selected?.pid == NSWorkspace.shared.frontmostApplication?.processIdentifier
         if followingNativeWindow {
             followNativeGeometry()
             if NSEvent.pressedMouseButtons == 0, Date().timeIntervalSince(lastNativeChange) > 0.15 {
@@ -368,6 +379,8 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
                 lastObservedNativeFrame = nil
                 lastSubmittedFrame = nil
             }
+        } else if nativeGeometryPending || mayBeNativeDrag {
+            beginFollowingNativeWindowIfNeeded()
         }
         submitLayout()
         let now = Date()
@@ -376,9 +389,10 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             needsSettlement = false
             submitLayout(settling: true)
         }
-        // Continuous 60 Hz mode for comparing real-world resource usage.
-        // Only explicit synchronization pauses and frame closure stop the loop.
-        return true
+        // No display callbacks at idle. Mouse/AX events and local window
+        // delegates wake us again, retaining full display cadence for gestures.
+        return headerInteraction || followingNativeWindow || nativeGeometryPending
+            || needsSettlement || mayBeNativeDrag || window.inLiveResize
     }
 
     private func beginHeaderInteraction() {
@@ -404,13 +418,20 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         nativeGeometryPending = true
+        startDisplayLoop()
     }
 
     private func beginFollowingNativeWindowIfNeeded() {
         // Own AX writes also produce notifications. Never turn a pending header
         // layout or its minimum-size settlement into an external move.
-        guard !headerInteraction, !changingFrame, !synchronizer.isBusy,
-              let selected = group.selected, let store else { return }
+        guard !headerInteraction, !changingFrame,
+              let selected = group.selected, let store,
+              !synchronizer.isBusy(for: selected.id) else { return }
+        guard let actual = store.accessibility.windowServerFrame(selected),
+              differsFromContent(actual) else {
+            nativeGeometryPending = false
+            return
+        }
         if needsSettlement {
             // A new native drag may start before the previous header layout has
             // settled. The focused app can take ownership once its writes drain.
@@ -418,8 +439,6 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
                   store.accessibility.focusedWindow(in: group.windows)?.id == selected.id else { return }
         }
         nativeGeometryPending = false
-        guard let actual = store.accessibility.windowServerFrame(selected),
-              differsFromContent(actual) else { return }
         if actual == unfittableNativeFrame, !differsFromContent(Self.fittedContentFrame(actual)) { return }
         unfittableNativeFrame = nil
         layoutRevision += 1
@@ -464,9 +483,15 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     private func positionHeader(above actual: CGRect) {
         guard let window else { return }
         let fitted = Self.fittedContentFrame(actual)
+        let headerFrame = WindowGeometry.tabPanel(above: fitted, stripWidth: stripWidth)
         changingFrame = true
         contentSize = fitted.size
-        window.setFrame(WindowGeometry.tabPanel(above: fitted, stripWidth: stripWidth), display: true)
+        // A move needs neither a resize nor a synchronous redraw of the tabs.
+        if window.frame.size == headerFrame.size {
+            if window.frame.origin != headerFrame.origin { window.setFrameOrigin(headerFrame.origin) }
+        } else {
+            window.setFrame(headerFrame, display: false)
+        }
         changingFrame = false
     }
 
@@ -495,7 +520,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     func followSelectedWindow() {
         // Fallback for apps that don't publish title-change notifications. This
-        // runs in the existing health poll, never in the 60 Hz geometry loop.
+        // runs in the existing health poll, never in the display-link loop.
         for id in group.windows.map(\.id) { refreshWindowTitle(id) }
         // Retry focus reconciliation for apps that don't publish AX focus events,
         // and release observers when the health poll removes a closed window.
@@ -616,7 +641,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
                                    completion: (@MainActor @Sendable () -> Void)? = nil) {
         let batch = DispatchGroup()
         for member in group.windows where member.id != id {
-            let target = LiveWindowSynchronizer.Target(id: member.id, element: member.element)
+            let target = LiveWindowSynchronizer.Target(id: member.id, element: member.element, pid: member.pid)
             DispatchQueue.global(qos: .userInitiated).async(group: batch) {
                 _ = AXUIElementSetAttributeValue(target.element, kAXMinimizedAttribute as CFString,
                                                  minimized ? kCFBooleanTrue : kCFBooleanFalse)
