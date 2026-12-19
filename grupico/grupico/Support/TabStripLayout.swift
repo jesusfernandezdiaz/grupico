@@ -7,10 +7,18 @@ nonisolated struct TabControls: Equatable {
 
 nonisolated enum TabStripLayout {
     static let closeSize: CGFloat = 21
+    static let leadingInset: CGFloat = 16
+    static let minimumWidth = leadingInset + iconSize + trailingInset
+    static let spacing: CGFloat = -10
+
+    static func showsCloseButton(width: CGFloat, controls: TabControls) -> Bool {
+        controls.closeButton && width >= (controls.icon ? 88 : 70)
+    }
+
     static let trailingInset: CGFloat = 12
 
     static func hitsCloseButton(_ point: CGPoint, in bounds: CGRect, controls: TabControls) -> Bool {
-        guard controls.closeButton else { return false }
+        guard showsCloseButton(width: bounds.width, controls: controls) else { return false }
         return CGRect(x: bounds.maxX - trailingInset - closeSize, y: bounds.midY - closeSize / 2,
                       width: closeSize, height: closeSize).contains(point)
     }
@@ -95,8 +103,22 @@ nonisolated enum TabStripLayout {
         return index
     }
 
+    // Find a common width cap. Narrower tabs keep their preferred width
+    // until the widest tabs have shrunk to match them.
+    static func fittedWidths(_ widths: [CGFloat], available: CGFloat) -> [CGFloat] {
+        guard !widths.isEmpty else { return [] }
+        var budget = available - spacing * CGFloat(widths.count - 1)
+        guard budget < widths.reduce(0, +) else { return widths }
+        for (index, width) in widths.sorted().enumerated() {
+            let cap = max(minimumWidth, budget / CGFloat(widths.count - index))
+            if width >= cap { return widths.map { min($0, cap) } }
+            budget -= width
+        }
+        return widths
+    }
+
     static func frames(widths: [CGFloat], gapIndex: Int?, gapWidth: CGFloat,
-                       height: CGFloat = 28, spacing: CGFloat = -10, leadingInset: CGFloat = 0) -> (tabs: [CGRect], gap: CGRect?, width: CGFloat) {
+                       height: CGFloat = 28, spacing: CGFloat = TabStripLayout.spacing, leadingInset: CGFloat = 0) -> (tabs: [CGRect], gap: CGRect?, width: CGFloat) {
         var x = leadingInset
         var result: [CGRect] = []
         var gap: CGRect?

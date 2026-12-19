@@ -10,11 +10,12 @@ struct ManagedWindow: Identifiable {
     var title: String
     let originalFrame: CGRect
     let originallyMinimized: Bool
+    var automaticName: String? = nil
     var customName: String? = nil
     var tabColor: NSColor? = nil
 
     var icon: NSImage? { NSRunningApplication(processIdentifier: pid)?.icon }
-    var tabName: String { customName ?? defaultTabName }
+    var tabName: String { customName ?? automaticName ?? defaultTabName }
     var defaultTabName: String {
         let windowTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return windowTitle.isEmpty ? appName : windowTitle

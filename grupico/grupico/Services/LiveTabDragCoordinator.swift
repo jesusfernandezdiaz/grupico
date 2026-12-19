@@ -19,6 +19,7 @@ final class LiveTabDragCoordinator {
         let frame = sourceWindow.convertToScreen(cell.convert(cell.bounds, to: nil))
         let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let initialFrame = animate ? frame : TabStripLayout.draggedFrame(frame, translationX: 0, in: groupFrame)
+        let preferredWidth = cell.preferredWidth
         let originalIndex = source.group.windows.firstIndex { $0.id == cell.member.id } ?? 0
         activeWindowID = cell.member.id
         (sourceWindow as? VentanicaPanel)?.suppressActivationForMouseSequence()
@@ -28,7 +29,7 @@ final class LiveTabDragCoordinator {
             store.finishTabDrag()
             return
         }
-        source.showGap(at: originalIndex, width: frame.width, animated: false)
+        source.showGap(at: originalIndex, width: preferredWidth, animated: false)
 
         let floating = LiveTabDragPanel(contentRect: initialFrame, styleMask: [.borderless, .nonactivatingPanel],
                                         backing: .buffered, defer: false)
@@ -81,7 +82,7 @@ final class LiveTabDragCoordinator {
             destination.scrollToward(point, distance: scrollDistance)
             let slot = destination.insertionPoint(at: point, preview: destination === source ? targetFrame : nil,
                                                   order: &order)
-            destination.showGap(at: slot.index, width: frame.width)
+            destination.showGap(at: slot.index, width: preferredWidth)
             insertion = slot.point
         }
         while !cancelled {
@@ -107,7 +108,7 @@ final class LiveTabDragCoordinator {
         let landing = committed ? destination : source
         if !committed {
             if destination !== source { destination.showGap(at: nil, width: 0) }
-            source.showGap(at: originalIndex, width: frame.width)
+            source.showGap(at: originalIndex, width: preferredWidth)
         }
 
         // Keep the actual cell in its panel until it reaches the slot. The

@@ -25,15 +25,35 @@ struct VentanicaTabView: View {
     let store: WorkspaceStore
 
     var body: some View {
-        HStack(spacing: 6) {
+        GeometryReader { geometry in
+            content(width: geometry.size.width)
+        }
+        .frame(height: 28)
+        .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }))
+        .help(member.label)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(member.tabName)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction { store.selectTab(member, in: group) }
+        .accessibilityAction(named: "Renombrar…") { store.rename(member, in: group) }
+        .accessibilityAction(named: "Liberar ventana") { store.detach(member, from: group) }
+    }
+
+    private func content(width: CGFloat) -> some View {
+        let icon = controls.icon ? member.icon : nil
+        return HStack(spacing: 6) {
             HStack(spacing: TabStripLayout.iconSpacing) {
-                if controls.icon, let icon = member.icon { Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize) }
-                Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
-                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if let icon {
+                    Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize)
+                }
+                if icon == nil || width >= TabStripLayout.minimumWidth + TabStripLayout.iconSpacing + 12 {
+                    Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 16).padding(.vertical, 5)
-            if controls.closeButton {
+            .padding(.leading, TabStripLayout.leadingInset).padding(.vertical, 5)
+            if TabStripLayout.showsCloseButton(width: width, controls: controls) {
                 let action = closesWindow ? "Cerrar \(member.tabName)" : "Sacar \(member.tabName) del grupo"
                 Button {
                     let panel = store.controller(for: group.id)?.window as? VentanicaPanel
@@ -53,13 +73,5 @@ struct VentanicaTabView: View {
             }
         }
         .padding(.trailing, TabStripLayout.trailingInset).frame(height: 28)
-        .modifier(TabAppearance(selected: selected, tint: tint.map { Color(nsColor: $0) }))
-        .help(member.label)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(member.tabName)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction { store.selectTab(member, in: group) }
-        .accessibilityAction(named: "Renombrar…") { store.rename(member, in: group) }
-        .accessibilityAction(named: "Liberar ventana") { store.detach(member, from: group) }
     }
 }

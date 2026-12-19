@@ -3,6 +3,30 @@ import CoreGraphics
 @main
 enum TabStripLayoutChecks {
     static func main() {
+        let preferred: [CGFloat] = [100, 200, 250]
+        precondition(TabStripLayout.fittedWidths(preferred, available: 600) == preferred)
+        precondition(TabStripLayout.fittedWidths(preferred, available: 510) == [100, 200, 230])
+        precondition(TabStripLayout.fittedWidths(preferred, available: 480) == [100, 200, 200])
+        precondition(TabStripLayout.fittedWidths(preferred, available: 380) == [100, 150, 150])
+        precondition(TabStripLayout.fittedWidths([250, 100, 200], available: 380) == [150, 100, 150])
+        precondition(TabStripLayout.fittedWidths(preferred, available: 250) == [90, 90, 90])
+        precondition(TabStripLayout.fittedWidths(preferred, available: 100) == [46, 46, 46])
+        precondition(TabStripLayout.fittedWidths([], available: 0).isEmpty)
+        let compactControls = TabControls(icon: true, closeButton: true)
+        precondition(!TabStripLayout.hitsCloseButton(CGPoint(x: 24, y: 14),
+            in: CGRect(x: 0, y: 0, width: 46, height: 28), controls: compactControls))
+        for available in 1...600 {
+            let fitted = TabStripLayout.fittedWidths(preferred, available: CGFloat(available))
+            let plan = TabStripLayout.frames(widths: fitted, gapIndex: nil, gapWidth: 0)
+            precondition(abs(plan.width - CGFloat(min(530, max(118, available)))) < 0.001)
+            for i in fitted.indices {
+                var peers = fitted
+                let gap = peers.remove(at: i)
+                let drag = TabStripLayout.frames(widths: peers, gapIndex: i, gapWidth: gap)
+                precondition(drag.gap == plan.tabs[i] && drag.width == plan.width)
+            }
+        }
+
         let withIcon = TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: true, closeButton: true))
         let withoutIcon = TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: false, closeButton: true))
         precondition(withIcon == 182 && withoutIcon == 157)

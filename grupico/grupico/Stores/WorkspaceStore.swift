@@ -27,6 +27,28 @@ final class WorkspaceStore {
         didSet { UserDefaults.standard.set(excludedApps, forKey: "excludedApps") }
     }
 
+    var renameRules = UserDefaults.standard.data(forKey: "tabRenameRules")
+        .flatMap { try? JSONDecoder().decode([TabRenameRule].self, from: $0) } ?? [] {
+        didSet {
+            if let data = try? JSONEncoder().encode(renameRules) {
+                UserDefaults.standard.set(data, forKey: "tabRenameRules")
+            }
+            for group in groups {
+                let updated = group.windows.map(namedWindow)
+                if updated.map(\.automaticName) != group.windows.map(\.automaticName) {
+                    group.windows = updated
+                    controllers[group.id]?.refreshTitle()
+                }
+            }
+        }
+    }
+
+    private func namedWindow(_ member: ManagedWindow) -> ManagedWindow {
+        var window = member
+        window.automaticName = TabRenameRule.match(member.title, rules: renameRules)
+        return window
+    }
+
     var appRules = UserDefaults.standard.data(forKey: "appRules")
         .flatMap { try? JSONDecoder().decode([AppGroupingRule].self, from: $0) } ?? [] {
         didSet {
@@ -460,7 +482,7 @@ final class WorkspaceStore {
             }
         }
         counter += 1
-        let group = Ventanica(windows: windows, name: name ?? "Grupico \(counter)")
+        let group = Ventanica(windows: windows.map(namedWindow), name: name ?? "Grupico \(counter)")
         if let selectedID { group.selectedID = selectedID }
         let controller = VentanicaWindowController(group: group, frame: frame, store: self)
         groups.append(group)
@@ -479,13 +501,13 @@ final class WorkspaceStore {
             report("No se ha podido añadir la ventana de \(member.appName). Comprueba que la app responde.")
             return
         }
-        group.windows.append(member)
+        group.windows.append(namedWindow(member))
         controller.reconcileMembership()
     }
 
     private func add(_ member: ManagedWindow, to group: Ventanica) {
         guard groups.contains(where: { $0.id == group.id }), self.group(containing: member) == nil, validate([member]) else { return }
-        group.windows.append(member)
+        group.windows.append(namedWindow(member))
         select(member, in: group)
         if group.selectedID != member.id {
             group.windows.removeAll { $0.id == member.id }

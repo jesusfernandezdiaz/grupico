@@ -17,6 +17,8 @@ struct GrupicoSettings: View {
             .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettingsView()
                 .tabItem { Label("Apariencia", systemImage: "paintpalette") }
+            AutomaticRenameView(store: store)
+                .tabItem { Label("Renombrar automáticamente", systemImage: "pencil") }
             AutomaticGroupingView(store: store)
                 .tabItem { Label("Agrupar automáticamente", systemImage: "rectangle.stack") }
             VStack(alignment: .leading, spacing: 8) {
@@ -69,6 +71,76 @@ private func settingsRow<Content: View>(_ title: LocalizedStringKey,
         Text(title).frame(width: 168, alignment: .trailing)
         VStack(alignment: .leading, spacing: 6, content: controls)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct AutomaticRenameView: View {
+    @Bindable var store: WorkspaceStore
+    @State private var selection = Set<UUID>()
+    private enum Field: Hashable {
+        case keyword(UUID), replacement(UUID)
+    }
+    @FocusState private var focusedField: Field?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Si el título de una ventana contiene una palabra clave, su pestaña mostrará el nombre indicado.")
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("Palabra clave").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Nombre de la pestaña").frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                Divider()
+                ScrollViewReader { proxy in
+                    List($store.renameRules, selection: $selection) { $rule in
+                        HStack(spacing: 12) {
+                            TextField("Ej. github.com", text: $rule.keyword)
+                                .accessibilityLabel("Palabra clave")
+                                .focused($focusedField, equals: .keyword(rule.id))
+                            TextField("Ej. GitHub", text: $rule.replacement)
+                                .accessibilityLabel("Nombre de la pestaña")
+                                .focused($focusedField, equals: .replacement(rule.id))
+                        }
+                        .textFieldStyle(.roundedBorder)
+                        .padding(.vertical, 3)
+                    }
+                    .listStyle(.bordered(alternatesRowBackgrounds: true))
+                    .overlay {
+                        if store.renameRules.isEmpty {
+                            Text("Pulsa + para añadir una regla.").foregroundStyle(.secondary)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .onChange(of: store.renameRules.count) { old, new in
+                        guard new > old, let id = store.renameRules.last?.id else { return }
+                        proxy.scrollTo(id)
+                        focusedField = .keyword(id)
+                    }
+                }
+                ListButtons(noun: "regla", canRemove: !selection.isEmpty) {
+                    let rule = TabRenameRule()
+                    store.renameRules.append(rule)
+                    selection = [rule.id]
+                } remove: {
+                    focusedField = nil
+                    store.renameRules.removeAll { selection.contains($0.id) }
+                    selection.removeAll()
+                }
+            }
+            .border(Color(nsColor: .separatorColor))
+            Text("Se aplica la primera coincidencia sin distinguir mayúsculas y minúsculas. Los nombres manuales tienen prioridad.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .onChange(of: focusedField) { _, field in
+            switch field {
+            case .keyword(let id), .replacement(let id): selection = [id]
+            case nil: break
+            }
+        }
+        .padding(20)
     }
 }
 

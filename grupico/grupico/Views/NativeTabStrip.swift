@@ -214,15 +214,24 @@ final class NativeTabStripView: NSView {
 
     private func relayout(animated: Bool) {
         let cells = orderedCells
-        let plan = TabStripLayout.frames(widths: cells.map(\.preferredWidth), gapIndex: gapIndex, gapWidth: gapWidth)
+        // Keep the panel's requested width independent of its current cap so
+        // tabs expand again when the window grows. Fit the drag slot as a tab.
+        var preferred = cells.map(\.preferredWidth)
+        let slot = gapIndex.map { min($0, preferred.count) }
+        if let slot { preferred.insert(gapWidth, at: slot) }
+        let naturalWidth = TabStripLayout.frames(widths: preferred, gapIndex: nil, gapWidth: 0).width
+        let available = scrollView.contentSize.width
+        var widths = available > 0 ? TabStripLayout.fittedWidths(preferred, available: available) : preferred
+        let fittedGap = slot.map { widths.remove(at: $0) } ?? 0
+        let plan = TabStripLayout.frames(widths: widths, gapIndex: slot, gapWidth: fittedGap)
         layoutFrames = plan.tabs
         gapFrame = plan.gap
-        if stripWidth != plan.width {
-            stripWidth = plan.width
+        if stripWidth != naturalWidth {
+            stripWidth = naturalWidth
             // Resize outside SwiftUI layout and ignore superseded drag gaps.
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.window != nil, self.stripWidth == plan.width else { return }
-                self.store?.controller(for: self.group.id)?.setStripWidth(plan.width)
+                guard let self, self.window != nil, self.stripWidth == naturalWidth else { return }
+                self.store?.controller(for: self.group.id)?.setStripWidth(naturalWidth)
             }
         }
         document.setFrameSize(NSSize(width: max(scrollView.contentSize.width, plan.width), height: 28))
@@ -289,6 +298,7 @@ final class NativeTabCell: NSView {
     func configure(member: ManagedWindow, selected: Bool, tint: NSColor?) {
         guard let strip, let store = strip.store else { return }
         let changed = self.member.title != member.title || self.member.customName != member.customName
+            || self.member.automaticName != member.automaticName
             || self.selected != selected || self.tint != tint || renderedGroupID != strip.group.id
             || controls != strip.controls
         self.member = member

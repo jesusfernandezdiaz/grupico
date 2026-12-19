@@ -15,7 +15,7 @@ enum WindowGeometryChecks {
         for width: CGFloat in [108, 310, 1500] {
             let panel = WindowGeometry.tabPanel(above: content, stripWidth: width)
             precondition(panel.minX == content.minX + 24)
-            precondition(panel.maxX == min(content.maxX, panel.minX + width))
+            precondition(panel.maxX == min(content.maxX - 24, panel.minX + width))
             precondition(!panel.contains(CGPoint(x: panel.maxX + 1, y: panel.midY)))
             precondition(WindowGeometry.contentFrame(belowTabPanel: panel, size: content.size) == content)
         }

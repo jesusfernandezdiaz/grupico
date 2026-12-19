@@ -34,7 +34,7 @@ nonisolated enum WindowGeometry {
     static func tabPanel(above content: CGRect, stripWidth: CGFloat) -> CGRect {
         var panel = headerFrame(above: content)
         panel.origin.x += tabOffset
-        panel.size.width = max(1, min(ceil(stripWidth), content.width - tabOffset))
+        panel.size.width = max(1, min(ceil(stripWidth), content.width - 2 * tabOffset))
         return panel
     }
 
