@@ -441,7 +441,14 @@ final class NativeTabCell: NSView {
         // click still selects it; a drag never creates a pasteboard preview.
         while let next = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
                                         until: .distantFuture, inMode: .eventTracking, dequeue: true) {
-            if next.type == .leftMouseUp { store.selectTab(member, in: strip.group); return }
+            if next.type == .leftMouseUp {
+                // Tab selection owns activation, including deferred workspace
+                // switches. Do not also activate the group's previous tab when
+                // the panel finishes dispatching this mouse sequence.
+                (window as? VentanicaPanel)?.suppressActivationForMouseSequence()
+                store.selectTab(member, in: strip.group)
+                return
+            }
             if next.type == .keyDown, next.keyCode == 53 { return }
             let point = NSEvent.mouseLocation
             if next.type == .leftMouseDragged, hypot(point.x - origin.x, point.y - origin.y) >= 4 {

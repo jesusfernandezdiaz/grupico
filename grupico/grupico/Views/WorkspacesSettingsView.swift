@@ -10,7 +10,7 @@ struct WorkspacesSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle("Activar espacios de trabajo", isOn: $store.workspacesEnabled)
                 .toggleStyle(.checkbox)
-            Text("Desde una ventana agrupada, ⌘1…⌘9 activa la primera pestaña coincidente de cada grupo.")
+            Text("Cambia todos los grupos con ⌘1…⌘9 o seleccionando una pestaña de un espacio de trabajo.")
                 .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .top, spacing: 16) {
                 workspaceList

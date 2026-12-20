@@ -221,7 +221,16 @@ final class WorkspaceStore {
     func select(_ window: ManagedWindow, in group: Ventanica) { controllers[group.id]?.select(window.id) }
 
     func selectTab(_ window: ManagedWindow, in group: Ventanica) {
-        controllers[group.id]?.requestSelection(window.id)
+        guard let member = group.windows.first(where: { $0.id == window.id }) else { return }
+        // A manual selection supersedes any workspace switch still restoring
+        // other groups, even when the chosen tab has no matching workspace.
+        workspaceSelectionRevision += 1
+        if workspacesEnabled,
+           let index = workspaces.firstIndex(where: { $0.matches(member.tabName) }),
+           requestWorkspace(index, from: group, focused: member, preservingOriginSelection: true) {
+            return
+        }
+        controllers[group.id]?.requestSelection(member.id)
     }
 
     func controller(for groupID: UUID) -> VentanicaWindowController? { controllers[groupID] }
@@ -342,7 +351,8 @@ final class WorkspaceStore {
         }
     }
 
-    private func requestWorkspace(_ index: Int, from origin: Ventanica, focused: ManagedWindow) -> Bool {
+    private func requestWorkspace(_ index: Int, from origin: Ventanica, focused: ManagedWindow,
+                                  preservingOriginSelection: Bool = false) -> Bool {
         guard workspaces.indices.contains(index) else { return false }
         let workspace = workspaces[index]
         let matches = WorkspaceSelection.matches(workspace, in: groups)
@@ -363,9 +373,13 @@ final class WorkspaceStore {
             // A group can still be finishing its minimization. Wait for those
             // restorations too, then return focus only for the latest request.
             batch.notify(queue: .main) { [weak self] in
-                guard let self, self.hasAccess, self.workspacesEnabled, !NSApp.isActive,
+                guard let self, self.hasAccess, self.workspacesEnabled,
+                      !NSApp.isActive || preservingOriginSelection,
                       self.draggedTab == nil, self.workspaceSelectionRevision == revision else { return }
-                let target = matches.first { $0.groupID == origin.id }?.windowID ?? focused.id
+                // A manual click may choose a later matching tab in this group.
+                // Keep that exact tab while the other groups use their first match.
+                let target = preservingOriginSelection ? focused.id
+                    : matches.first { $0.groupID == origin.id }?.windowID ?? focused.id
                 self.controllers[origin.id]?.selectForWorkspace(target, activating: true)
             }
         }
