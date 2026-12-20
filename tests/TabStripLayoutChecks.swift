@@ -29,14 +29,14 @@ enum TabStripLayoutChecks {
 
         let withIcon = TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: true, closeButton: true))
         let withoutIcon = TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: false, closeButton: true))
-        precondition(withIcon == 182 && withoutIcon == 157)
+        precondition(withIcon == 178 && withoutIcon == 153)
         precondition(TabStripLayout.tabWidth(textWidth: 5, controls: TabControls(icon: false, closeButton: true)) == 88)
         precondition(TabStripLayout.tabWidth(textWidth: 300, controls: TabControls(icon: false, closeButton: true)) == 280)
 
         precondition(TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: true, closeButton: false)) == 155)
         precondition(TabStripLayout.tabWidth(textWidth: 100, controls: TabControls(icon: false, closeButton: false)) == 130)
 
-        for width: CGFloat in [88, 182, 280] {
+        for width: CGFloat in [88, 178, 280] {
             let bounds = CGRect(x: 0, y: 0, width: width, height: 28)
             for visible in [true, false] {
                 let controls = TabControls(icon: true, closeButton: visible)

@@ -47,13 +47,17 @@ struct VentanicaTabView: View {
 
     private func content(width: CGFloat) -> some View {
         let icon = controls.icon ? member.icon : nil
-        return HStack(spacing: 6) {
+        return HStack(spacing: TabStripLayout.closeSpacing) {
             HStack(spacing: TabStripLayout.iconSpacing) {
                 if let icon {
                     Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize)
                 }
                 if icon == nil || width >= TabStripLayout.minimumWidth + TabStripLayout.iconSpacing + 12 {
-                    title(width: width, showsIcon: icon != nil)
+                    titleText
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,24 +85,10 @@ struct VentanicaTabView: View {
         .padding(.trailing, TabStripLayout.trailingInset).frame(height: 28)
     }
 
-    private func title(width: CGFloat, showsIcon: Bool) -> some View {
-        let iconWidth = showsIcon ? TabStripLayout.iconSize + TabStripLayout.iconSpacing : 0
-        let closeWidth = TabStripLayout.showsCloseButton(width: width, controls: controls) ? TabStripLayout.closeSize + 6 : 0
-        let available = width - TabStripLayout.leadingInset - TabStripLayout.trailingInset - iconWidth - closeWidth
-        let badgeWidth = workspaceName.map {
-            min(WorkspaceBadge.preferredWidth(for: $0), max(0, available - 24 - WorkspaceBadge.spacing))
-        } ?? 0
-        return HStack(spacing: WorkspaceBadge.spacing) {
-            Text(member.tabName)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if let workspaceName, badgeWidth >= 18 {
-                WorkspaceBadge(name: workspaceName, width: badgeWidth,
-                               foreground: appearance.contrastingForeground ?? .primary)
-                    .layoutPriority(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private var titleText: Text {
+        guard let workspaceName else { return Text(member.tabName) }
+        let suffix = Text("    \(workspaceName)")
+            .foregroundColor((appearance.contrastingForeground ?? .primary).opacity(0.50))
+        return Text("\(Text(member.tabName))\(suffix)")
     }
 }

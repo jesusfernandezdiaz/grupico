@@ -80,6 +80,8 @@ private struct StatusMenu: View {
             .disabled(!store.hasAccess || store.isGroupingApps)
         Divider()
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
+        Divider()
+        LoginItemToggle(loginItem: store.loginItem)
         Button("Ajustes…") { NSApp.activate(ignoringOtherApps: true); openSettings() }
             .keyboardShortcut(",")
         Button("Salir de Grupico") { NSApp.terminate(nil) }.keyboardShortcut("q")

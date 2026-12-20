@@ -277,10 +277,10 @@ final class NativeTabCell: NSView {
     var preferredWidth: CGFloat { Self.preferredWidth(for: member, controls: controls, workspaceName: workspaceName) }
 
     static func preferredWidth(for member: ManagedWindow, controls: TabControls, workspaceName: String? = nil) -> CGFloat {
-        let text = member.tabName as NSString
-        let width = text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
-        let badgeWidth = workspaceName.map { WorkspaceBadge.preferredWidth(for: $0) + WorkspaceBadge.spacing } ?? 0
-        return TabStripLayout.tabWidth(textWidth: width + badgeWidth, controls: controls)
+        let text = (member.tabName + (workspaceName.map { "    \($0)" } ?? "")) as NSString
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let width = text.size(withAttributes: [.font: font]).width
+        return TabStripLayout.tabWidth(textWidth: width, controls: controls)
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }

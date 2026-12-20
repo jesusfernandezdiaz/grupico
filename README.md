@@ -30,7 +30,7 @@ Por ejemplo, crea **Inspiración** con `inspi` y `desins`, y **Desarrollos** con
 
 **⌘1…⌘9** siempre selecciona la pestaña correspondiente del grupo activo cuando el ajuste de atajos está habilitado. Si esa pestaña pertenece a un espacio, los otros grupos la acompañan. Si coincide con varios espacios, se usa el primero según el orden de ajustes; puedes cambiar su prioridad con las flechas de subir y bajar. No hay límite de nueve espacios ni atajos asignados a los espacios. Si la pestaña no coincide con ninguno, solo cambia el grupo actual. Los espacios y sus palabras clave se guardan al salir.
 
-Las pestañas que pertenecen a un espacio muestran su nombre en una píldora después del título. La etiqueta sigue la misma prioridad de coincidencias que la sincronización y se actualiza al cambiar el título o los ajustes del espacio.
+Las pestañas que pertenecen a un espacio muestran su nombre a continuación del título, separado por cuatro espacios y con la misma tipografía, al 50 % de opacidad. Ese nombre sigue la misma prioridad de coincidencias que la sincronización y se actualiza al cambiar el título o los ajustes del espacio.
 
 **Juntar ventanas automáticamente** está activado por defecto y recuerda la elección al reiniciar. Al iniciar Grupico, activar el ajuste o conceder Accesibilidad, agrupa una vez las ventanas compatibles que ya están abiertas en el escritorio actual. Al abrir una segunda ventana compatible de una app, Grupico reúne sus ventanas en el escritorio actual. Si ya hay un grupo de esa app, añade la nueva pestaña. Utiliza notificaciones de Accesibilidad y no hace búsquedas periódicas. Desactivar la opción mantiene los grupos existentes.
 

@@ -3,6 +3,7 @@ import Observation
 
 @Observable @MainActor
 final class WorkspaceStore {
+    let loginItem = LoginItem()
     let accessibility = AccessibilityService()
     var groups: [Ventanica] = []
     var hasAccess = false

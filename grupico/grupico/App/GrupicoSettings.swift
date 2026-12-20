@@ -7,8 +7,14 @@ struct GrupicoSettings: View {
 
     var body: some View {
         TabView {
-            settingsRow("Atajos de teclado:") {
-                Toggle("Cambiar de pestaña usando ⌘1, ⌘2, etc", isOn: Bindable(store).tabShortcutsEnabled)
+            VStack(spacing: 18) {
+                settingsRow("Inicio:") {
+                    LoginItemToggle(loginItem: store.loginItem)
+                }
+                Divider()
+                settingsRow("Atajos de teclado:") {
+                    Toggle("Cambiar de pestaña usando ⌘1, ⌘2, etc", isOn: Bindable(store).tabShortcutsEnabled)
+                }
             }
             .toggleStyle(.checkbox)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

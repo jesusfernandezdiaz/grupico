@@ -7,6 +7,7 @@ nonisolated struct TabControls: Equatable {
 
 nonisolated enum TabStripLayout {
     static let closeSize: CGFloat = 21
+    static let closeSpacing: CGFloat = 2
     static let leadingInset: CGFloat = 16
     static let minimumWidth = leadingInset + iconSize + trailingInset
     static let spacing: CGFloat = -10
@@ -28,7 +29,7 @@ nonisolated enum TabStripLayout {
 
     static func tabWidth(textWidth: CGFloat, controls: TabControls) -> CGFloat {
         let iconWidth = controls.icon ? iconSize + iconSpacing : 0
-        return min(280, max(88, textWidth + 30 + iconWidth + (controls.closeButton ? 27 : 0)))
+        return min(280, max(88, textWidth + 30 + iconWidth + (controls.closeButton ? closeSize + closeSpacing : 0)))
     }
 
     // Ease into pointer tracking only during pickup, then follow it exactly.
