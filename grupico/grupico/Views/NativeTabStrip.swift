@@ -274,6 +274,7 @@ final class NativeTabCell: NSView {
     private var renderedGroupID: UUID
     var isLifted = false { didSet { needsDisplay = true } }
     private var controls: TabControls
+    private var nameEditor: TabNameEditor?
     var preferredWidth: CGFloat { Self.preferredWidth(for: member, controls: controls, workspaceName: workspaceName) }
 
     static func preferredWidth(for member: ManagedWindow, controls: TabControls, workspaceName: String? = nil) -> CGFloat {
@@ -305,12 +306,13 @@ final class NativeTabCell: NSView {
         hosting.safeAreaRegions = []
         hosting.autoresizingMask = [.width, .height]
         addSubview(hosting)
+        refreshContent()
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(member:selected:tint:strip:store:)") }
 
     func configure(member: ManagedWindow, selected: Bool, tint: NSColor?) {
-        guard let strip, let store = strip.store else { return }
+        guard let strip else { return }
         let workspaceName = strip.workspaceName(for: member)
         let changed = self.member.title != member.title || self.member.customName != member.customName
             || self.member.automaticRule != member.automaticRule
@@ -324,25 +326,51 @@ final class NativeTabCell: NSView {
         controls = strip.controls
         renderedGroupID = strip.group.id
         guard changed else { return }
+        nameEditor?.font = .systemFont(ofSize: 12, weight: selected ? .semibold : .regular)
+        refreshContent()
+        needsLayout = true
+    }
+
+    private func refreshContent() {
+        guard let strip, let store = strip.store else { return }
         hosting.rootView = VentanicaTabView(controls: strip.controls, member: member, selected: selected,
-                                          tint: tint, workspaceName: workspaceName, group: strip.group, store: store)
+                                          tint: tint, workspaceName: workspaceName, group: strip.group, store: store,
+                                          isEditing: nameEditor != nil, onRename: { [weak self] in self?.renameTab() })
     }
 
     private var slidingOut = false
 
     func slide(entering: Bool, completion: @escaping @MainActor () -> Void = {}) {
+        if !entering { nameEditor?.finish(commit: false) }
         slidingOut = !entering
         hosting.setFrameSize(bounds.size)
         TabSlide.run(hosting, entering: entering, completion: completion)
     }
 
-    override func layout() { super.layout(); hosting.setFrameSize(bounds.size) }
+    override func layout() {
+        super.layout()
+        hosting.setFrameSize(bounds.size)
+        guard let nameEditor else { return }
+        let hasIcon = controls.icon && member.icon != nil && bounds.width >= 88
+        let leading = TabStripLayout.leadingInset + (hasIcon ? TabStripLayout.iconSize + TabStripLayout.iconSpacing : 0)
+        let trailing = TabStripLayout.trailingInset
+            + (TabStripLayout.showsCloseButton(width: bounds.width, controls: controls)
+                ? TabStripLayout.closeSize + TabStripLayout.closeSpacing : 0)
+        nameEditor.frame = CGRect(x: leading, y: (bounds.height - 18) / 2,
+                                  width: max(1, bounds.width - leading - trailing), height: 18)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { nameEditor?.finish(commit: false) }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         guard !slidingOut, bounds.contains(local) else { return nil }
         let inside = BrowserTabShape().path(in: bounds).contains(local)
         guard inside else { return nil }
+        if let nameEditor, nameEditor.frame.contains(local) { return super.hitTest(point) }
         if let event = NSApp.currentEvent,
            event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
             return self
@@ -390,7 +418,7 @@ final class NativeTabCell: NSView {
         let menu = NSMenu(title: title)
         menu.autoenablesItems = false
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
-        menu.addItem(withTitle: "Renombrar…", action: #selector(renameTab), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Renombrar…", action: #selector(renameTabFromMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Color de la pestaña…", action: #selector(chooseTabColor), keyEquivalent: "").target = self
         if member.tabColor != nil {
@@ -437,9 +465,29 @@ final class NativeTabCell: NSView {
         strip.store?.dissolve(strip.group)
     }
 
-    @objc private func renameTab() {
-        guard let strip else { return }
-        strip.store?.rename(member, in: strip.group)
+    @objc private func renameTabFromMenu() {
+        // Let menu tracking restore its focus before the field takes it.
+        DispatchQueue.main.async { [weak self] in self?.renameTab() }
+    }
+
+    private func renameTab() {
+        guard nameEditor == nil, !slidingOut, let panel = window as? VentanicaPanel,
+              let strip, let store = strip.store else { return }
+        store.cancelWorkspaceSynchronization()
+        let editor = TabNameEditor(name: member.tabName, placeholder: member.defaultTabName) { [weak self, weak store, weak strip] name in
+            guard let self else { return }
+            self.nameEditor = nil
+            self.refreshContent()
+            if let name, let strip { store?.rename(self.member, in: strip.group, to: name) }
+        }
+        nameEditor = editor
+        editor.font = .systemFont(ofSize: 12, weight: selected ? .semibold : .regular)
+        addSubview(editor)
+        refreshContent()
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        scrollToVisible(editor.frame)
+        panel.beginInlineEditing(editor)
     }
 
     @objc private func detachTab() {
@@ -453,6 +501,10 @@ final class NativeTabCell: NSView {
             return
         }
         NSApp.preventWindowOrdering()
+        if event.clickCount == 2 {
+            renameTab()
+            return
+        }
         guard let strip, let store = strip.store, let window else { return }
         let origin = window.convertPoint(toScreen: event.locationInWindow)
         // Do not select or lift the tab until the gesture is known. A regular

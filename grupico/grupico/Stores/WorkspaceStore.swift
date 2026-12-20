@@ -231,6 +231,10 @@ final class WorkspaceStore {
         draggedTab == nil && Date().timeIntervalSince(lastTabDrop) > 0.3
     }
 
+    private var isRenamingTab: Bool {
+        controllers.values.contains { ($0.window as? VentanicaPanel)?.inlineEditor != nil }
+    }
+
     func closeEmptyGroup(_ group: Ventanica) {
         if group.windows.isEmpty { removeFrame(group) }
     }
@@ -256,9 +260,8 @@ final class WorkspaceStore {
         colorPicker.reset(for: group, tab: tab)
     }
 
-    func rename(_ member: ManagedWindow, in group: Ventanica) {
-        guard let name = TabRenamePrompt.name(for: member),
-              groups.contains(where: { $0.id == group.id }),
+    func rename(_ member: ManagedWindow, in group: Ventanica, to name: String) {
+        guard groups.contains(where: { $0.id == group.id }),
               let index = group.windows.firstIndex(where: { $0.id == member.id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         group.windows[index].customName = trimmed.isEmpty ? nil : trimmed
@@ -326,7 +329,7 @@ final class WorkspaceStore {
         guard tabShortcutsEnabled, hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
         shortcuts.start { [weak self] index in
             guard let self, self.hasAccess, self.draggedTab == nil, NSEvent.pressedMouseButtons == 0,
-                  NSApp.modalWindow == nil, !NSApp.isActive else { return false }
+                  NSApp.modalWindow == nil, !NSApp.isActive, !self.isRenamingTab else { return false }
             // Resolve the actual focused window, including apps with windows in
             // several groups. requestSelection defers activation until after the tap.
             let candidates = self.groups.filter { $0.windows.indices.contains(index) }

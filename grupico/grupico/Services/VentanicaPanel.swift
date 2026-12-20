@@ -37,9 +37,33 @@ class VentanicaPanel: NSPanel {
     private var needsEntrance = true
     private weak var headerDragView: HeaderDragView?
     private var suppressMouseActivation = false
+    private(set) weak var inlineEditor: TabNameEditor?
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { inlineEditor != nil }
     override var canBecomeMain: Bool { false }
+
+    func beginInlineEditing(_ editor: TabNameEditor) {
+        inlineEditor?.finish(commit: true)
+        inlineEditor = editor
+        suppressActivationForMouseSequence()
+        makeKey()
+        guard makeFirstResponder(editor) else { editor.finish(commit: false); return }
+        // selectText(_:) ends and recreates an existing field editor, which
+        // would look like a completed rename to its delegate.
+        editor.currentEditor()?.selectAll(nil)
+    }
+
+    func endInlineEditing(_ editor: TabNameEditor) {
+        guard inlineEditor === editor else { return }
+        inlineEditor = nil
+        makeFirstResponder(nil)
+        if isKeyWindow { resignKey() }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        inlineEditor?.finish(commit: true)
+    }
 
     func installContent<Content: View>(_ content: Content) {
         let hosting = FrameHostingView(rootView: content)
@@ -82,6 +106,7 @@ class VentanicaPanel: NSPanel {
     var groupMinimized = false {
         didSet {
             guard groupMinimized, !oldValue else { return }
+            inlineEditor?.finish(commit: false)
             needsEntrance = true
             ignoresMouseEvents = true
             guard let foreground, isVisible else { orderOut(nil); return }
@@ -103,6 +128,7 @@ class VentanicaPanel: NSPanel {
     }
 
     func dismissHeader() {
+        inlineEditor?.finish(commit: false)
         guard isVisible, !groupMinimized, let foreground else { close(); return }
         isClosing = true
         ignoresMouseEvents = true
@@ -110,6 +136,7 @@ class VentanicaPanel: NSPanel {
     }
 
     override func close() {
+        inlineEditor?.finish(commit: false)
         isClosing = true
         activationRequested = nil
         interactionBegan = nil
@@ -117,6 +144,11 @@ class VentanicaPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if let editor = inlineEditor, event.type == .leftMouseDown || event.type == .rightMouseDown {
+            if !editor.bounds.contains(editor.convert(event.locationInWindow, from: nil)) {
+                editor.finish(commit: true)
+            }
+        }
         if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
             NSApp.preventWindowOrdering()
             super.sendEvent(event)
@@ -134,6 +166,8 @@ class VentanicaPanel: NSPanel {
             interactionBegan?()
         }
         super.sendEvent(event)
+        // Text selection and editing must not reactivate the grouped app.
+        if inlineEditor != nil { return }
         if suppressMouseActivation {
             if event.type == .leftMouseUp || NSEvent.pressedMouseButtons == 0 { suppressMouseActivation = false }
             return

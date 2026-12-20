@@ -25,6 +25,8 @@ struct VentanicaTabView: View {
     let workspaceName: String?
     let group: Ventanica
     let store: WorkspaceStore
+    var isEditing = false
+    var onRename: () -> Void = {}
 
     private var appearance: TabAppearance {
         TabAppearance(selected: selected, tint: tint, colorScheme: colorScheme)
@@ -41,12 +43,12 @@ struct VentanicaTabView: View {
         .accessibilityLabel(workspaceName.map { "\(member.tabName), espacio de trabajo: \($0)" } ?? member.tabName)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { store.selectTab(member, in: group) }
-        .accessibilityAction(named: "Renombrar…") { store.rename(member, in: group) }
+        .accessibilityAction(named: "Renombrar…", onRename)
         .accessibilityAction(named: "Liberar ventana") { store.detach(member, from: group) }
     }
 
     private func content(width: CGFloat) -> some View {
-        let icon = controls.icon ? member.icon : nil
+        let icon = controls.icon && (!isEditing || width >= 88) ? member.icon : nil
         return HStack(spacing: TabStripLayout.closeSpacing) {
             HStack(spacing: TabStripLayout.iconSpacing) {
                 if let icon {
@@ -54,6 +56,8 @@ struct VentanicaTabView: View {
                 }
                 if icon == nil || width >= TabStripLayout.minimumWidth + TabStripLayout.iconSpacing + 12 {
                     titleText
+                        .opacity(isEditing ? 0 : 1)
+                        .accessibilityHidden(isEditing)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .lineLimit(1)
                         .truncationMode(.tail)

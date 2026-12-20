@@ -3,8 +3,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCOPE="${1:-all}"
 case "$SCOPE" in
-  all|--display-loop-only) ;;
-  *) echo "Usage: $0 [--display-loop-only]" >&2; exit 2 ;;
+  all|--display-loop-only|--inline-rename-only) ;;
+  *) echo "Usage: $0 [--display-loop-only|--inline-rename-only]" >&2; exit 2 ;;
 esac
 BUNDLE="$ROOT_DIR/build/tests/WindowPanelChecks.app"
 RESULT="$ROOT_DIR/build/tests/panel-result.txt"
@@ -14,6 +14,7 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   "$ROOT_DIR/grupico/grupico/Support/WindowGeometry.swift" \
   "$ROOT_DIR/grupico/grupico/Support/FrameUpdateLoop.swift" \
   "$ROOT_DIR/grupico/grupico/Services/VentanicaPanel.swift" \
+  "$ROOT_DIR/grupico/grupico/Services/TabNameEditor.swift" \
   "$ROOT_DIR/grupico/grupico/Views/HeaderDragRegion.swift" \
   "$ROOT_DIR/grupico/grupico/Views/WindowFrameSurface.swift" \
   "$ROOT_DIR/tests/WindowPanelChecks.swift" \

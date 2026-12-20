@@ -35,6 +35,17 @@ enum WindowPanelChecks {
             panel.isReleasedWhenClosed = false
             panel.isFloatingPanel = false
             panel.hidesOnDeactivate = false
+            if CommandLine.arguments.contains("--inline-rename-only") {
+                panel.contentView = ClickProbeView(frame: CGRect(origin: .zero, size: header.size))
+                panel.orderFront(nil)
+                let failures = checkInlineRename(in: panel)
+                panel.close()
+                member.close()
+                let result = failures.isEmpty ? "PASS: inline rename keyboard focus, selection, Return, Escape, Tab, empty titles, outside click, blur and teardown" : "FAIL: " + failures.joined(separator: "; ")
+                try? result.write(toFile: output, atomically: true, encoding: .utf8)
+                app.terminate(nil)
+                return
+            }
             panel.installContent(Color.clear)
             var failures: [String] = []
             if !(panel.contentView is HeaderContentView) || panel.ignoresMouseEvents {
@@ -129,6 +140,7 @@ enum WindowPanelChecks {
             checkHeader("front ordering can cover app content")
             failures.append(contentsOf: checkDisplayLoop(for: panel))
             if panel.canBecomeKey || panel.canBecomeMain { failures.append("header can steal app focus") }
+            failures.append(contentsOf: checkInlineRename(in: panel))
             if panel.minSize.height != WindowGeometry.header || panel.maxSize.height != WindowGeometry.header {
                 failures.append("header height is not constrained")
             }
@@ -157,6 +169,91 @@ enum WindowPanelChecks {
             app.terminate(nil)
         }
         app.run()
+    }
+
+    @MainActor private static func checkInlineRename(in panel: VentanicaPanel) -> [String] {
+        var failures: [String] = []
+        let frame = panel.frame
+        var result: String?
+        var completions = 0
+        func begin() -> TabNameEditor {
+            result = "PENDING"
+            let editor = TabNameEditor(name: "Título original", placeholder: "Título de ventana") {
+                result = $0
+                completions += 1
+            }
+            editor.frame = CGRect(x: 40, y: 4, width: 200, height: 18)
+            panel.contentView?.addSubview(editor)
+            panel.beginInlineEditing(editor)
+            if !panel.canBecomeKey || !panel.isKeyWindow || panel.canBecomeMain {
+                failures.append("inline editor cannot take temporary keyboard focus")
+            }
+            return editor
+        }
+        func checkEnded(_ description: String) {
+            if panel.inlineEditor != nil || panel.canBecomeKey || panel.isKeyWindow || panel.frame != frame {
+                failures.append(description)
+            }
+        }
+
+        let saved = begin()
+        if let text = saved.currentEditor() as? NSTextView {
+            if text.selectedRange().length != (saved.stringValue as NSString).length {
+                failures.append("renaming does not select the current title")
+            }
+            text.insertText("Proyecto ñ 🪟", replacementRange: text.selectedRange())
+            text.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            if result != "Proyecto ñ 🪟" || completions != 1 || saved.superview != nil {
+                failures.append("Return did not save the edited title exactly once")
+            }
+        } else { failures.append("inline editor has no native field editor") }
+        checkEnded("saving leaves the header key or changes its frame")
+
+        let cancelled = begin()
+        if let text = cancelled.currentEditor() as? NSTextView {
+            text.insertText("Descartar", replacementRange: text.selectedRange())
+            text.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            if result != nil || completions != 2 { failures.append("Escape saved a cancelled rename") }
+        }
+        checkEnded("cancelling leaves the header key")
+
+        let empty = begin()
+        if let text = empty.currentEditor() as? NSTextView {
+            text.insertText("", replacementRange: text.selectedRange())
+            text.doCommand(by: #selector(NSResponder.insertTab(_:)))
+            if result != "" { failures.append("empty names cannot be submitted") }
+        }
+        checkEnded("Tab leaves the editor active")
+
+        let outside = begin()
+        outside.stringValue = "Clic fuera"
+        if let click = NSEvent.mouseEvent(with: .rightMouseDown, location: CGPoint(x: 350, y: 10), modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                          context: nil, eventNumber: 3, clickCount: 1, pressure: 1) {
+            panel.sendEvent(click)
+            if result != "Clic fuera" { failures.append("clicking outside did not save the rename") }
+        }
+        checkEnded("outside click leaves the editor active")
+
+        let blurred = begin()
+        blurred.stringValue = "Otra ventana"
+        panel.resignKey()
+        if result != "Otra ventana" { failures.append("losing keyboard focus did not save the rename") }
+        checkEnded("focus loss leaves the header eligible for keyboard input")
+
+        let removed = begin()
+        removed.removeFromSuperview()
+        removed.finish(commit: true)
+        if completions != 6 { failures.append("removing an editor completed the rename more than once") }
+        checkEnded("removing an editor leaves the header key")
+
+        let minimized = begin()
+        minimized.stringValue = "Sin terminar"
+        panel.groupMinimized = true
+        if result != nil || completions != 7 { failures.append("minimizing saved an unfinished rename") }
+        panel.groupMinimized = false
+        checkEnded("minimizing leaves the header key")
+        return failures
     }
 
     @MainActor private static func checkDisplayLoop(for window: NSWindow) -> [String] {

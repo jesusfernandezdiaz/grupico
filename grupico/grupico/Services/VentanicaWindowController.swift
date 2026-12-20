@@ -125,6 +125,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.pendingSelection == id, !self.closing else { return }
             self.pendingSelection = nil
+            guard self.panel?.inlineEditor == nil else { return }
             self.select(id)
         }
     }
@@ -142,6 +143,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     func restoreFocusAfterWorkspace(_ id: CGWindowID) {
         guard !closing, !isGroupMinimized, pendingSelection == nil,
+              panel?.inlineEditor == nil,
               let store, let selected = group.selected, selected.id == id else { return }
         pendingActivation = NSWorkspace.shared.frontmostApplication?.processIdentifier == selected.pid ? nil : id
         store.accessibility.raise(selected)
@@ -229,7 +231,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func activateGroupIfNeeded() {
-        guard !closing, !isGroupMinimized, !selecting, let store, let selected = group.selected,
+        guard !closing, !isGroupMinimized, !selecting, panel?.inlineEditor == nil, let store, let selected = group.selected,
               store.canActivateFromFrame, NSApp.modalWindow == nil else { return }
         // Options such as the native color picker must keep their own focus.
         if NSApp.isActive, let key = NSApp.keyWindow, key !== window, key is NSPanel { return }
