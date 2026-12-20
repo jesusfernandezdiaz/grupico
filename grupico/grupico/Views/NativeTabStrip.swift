@@ -8,6 +8,7 @@ struct NativeTabStrip: NSViewRepresentable {
     let windows: [ManagedWindow]
     let selectedID: CGWindowID
     let tint: NSColor?
+    let workspaces: [WorkspaceDefinition]
     let store: WorkspaceStore
 
     func makeNSView(context: Context) -> NativeTabStripView {
@@ -15,7 +16,8 @@ struct NativeTabStrip: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NativeTabStripView, context: Context) {
-        view.configure(windows: windows, selectedID: selectedID, tint: tint, controls: TabControls(icon: showTabIcon, closeButton: showCloseButton))
+        view.configure(windows: windows, selectedID: selectedID, tint: tint,
+                       controls: TabControls(icon: showTabIcon, closeButton: showCloseButton), workspaces: workspaces)
     }
 }
 
@@ -33,6 +35,7 @@ final class NativeTabStripView: NSView {
     private var gapWidth: CGFloat = 0
     private var stripWidth: CGFloat = 0
     private var layoutFrames: [CGRect] = []
+    private var workspaces: [WorkspaceDefinition] = []
 
     override var isFlipped: Bool { true }
 
@@ -88,8 +91,10 @@ final class NativeTabStripView: NSView {
 
     private(set) var controls = TabControls(icon: true, closeButton: true)
 
-    func configure(windows: [ManagedWindow], selectedID: CGWindowID, tint: NSColor?, controls: TabControls) {
+    func configure(windows: [ManagedWindow], selectedID: CGWindowID, tint: NSColor?, controls: TabControls,
+                   workspaces: [WorkspaceDefinition]) {
         self.controls = controls
+        self.workspaces = workspaces
         let previousIDs = members.map(\.id)
         let previousWidths = orderedCells.map(\.preferredWidth)
         // The panel handles the last tab and the initial group as one slide.
@@ -149,6 +154,10 @@ final class NativeTabStripView: NSView {
 
     private var orderedCells: [NativeTabCell] { members.compactMap { cells[$0.id] } }
 
+    func workspaceName(for member: ManagedWindow) -> String? {
+        WorkspaceDefinition.match(member.tabName, workspaces: workspaces)?.displayName
+    }
+
     func lift(_ id: CGWindowID) -> NativeTabCell? {
         let cell = cells.removeValue(forKey: id)
         cell?.removeFromSuperview()
@@ -164,7 +173,8 @@ final class NativeTabStripView: NSView {
         cell.autoresizingMask = []
         cells[cell.member.id] = cell
         document.addSubview(cell)
-        configure(windows: group.windows, selectedID: group.selectedID, tint: group.tintColor, controls: controls)
+        configure(windows: group.windows, selectedID: group.selectedID, tint: group.tintColor,
+                  controls: controls, workspaces: store?.workspaces ?? workspaces)
         relayout(animated: false)
     }
 
@@ -260,15 +270,17 @@ final class NativeTabCell: NSView {
     private let hosting: FrameHostingView<VentanicaTabView>
     private var selected: Bool
     private var tint: NSColor?
+    private var workspaceName: String?
     private var renderedGroupID: UUID
     var isLifted = false { didSet { needsDisplay = true } }
     private var controls: TabControls
-    var preferredWidth: CGFloat { Self.preferredWidth(for: member, controls: controls) }
+    var preferredWidth: CGFloat { Self.preferredWidth(for: member, controls: controls, workspaceName: workspaceName) }
 
-    static func preferredWidth(for member: ManagedWindow, controls: TabControls) -> CGFloat {
+    static func preferredWidth(for member: ManagedWindow, controls: TabControls, workspaceName: String? = nil) -> CGFloat {
         let text = member.tabName as NSString
         let width = text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
-        return TabStripLayout.tabWidth(textWidth: width, controls: controls)
+        let badgeWidth = workspaceName.map { WorkspaceBadge.preferredWidth(for: $0) + WorkspaceBadge.spacing } ?? 0
+        return TabStripLayout.tabWidth(textWidth: width + badgeWidth, controls: controls)
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -279,11 +291,13 @@ final class NativeTabCell: NSView {
         self.member = member
         self.selected = selected
         self.tint = tint
+        let workspaceName = strip.workspaceName(for: member)
+        self.workspaceName = workspaceName
         controls = strip.controls
         renderedGroupID = strip.group.id
         self.strip = strip
         hosting = FrameHostingView(rootView: VentanicaTabView(controls: strip.controls, member: member, selected: selected,
-                                                             tint: tint, group: strip.group, store: store))
+                                                             tint: tint, workspaceName: workspaceName, group: strip.group, store: store))
         super.init(frame: .zero)
         wantsLayer = true
         hosting.sizingOptions = []
@@ -297,17 +311,21 @@ final class NativeTabCell: NSView {
 
     func configure(member: ManagedWindow, selected: Bool, tint: NSColor?) {
         guard let strip, let store = strip.store else { return }
+        let workspaceName = strip.workspaceName(for: member)
         let changed = self.member.title != member.title || self.member.customName != member.customName
             || self.member.automaticRule != member.automaticRule
             || self.selected != selected || self.tint != tint || renderedGroupID != strip.group.id
             || controls != strip.controls
+            || self.workspaceName != workspaceName
         self.member = member
         self.selected = selected
         self.tint = tint
+        self.workspaceName = workspaceName
         controls = strip.controls
         renderedGroupID = strip.group.id
         guard changed else { return }
-        hosting.rootView = VentanicaTabView(controls: strip.controls, member: member, selected: selected, tint: tint, group: strip.group, store: store)
+        hosting.rootView = VentanicaTabView(controls: strip.controls, member: member, selected: selected,
+                                          tint: tint, workspaceName: workspaceName, group: strip.group, store: store)
     }
 
     private var slidingOut = false

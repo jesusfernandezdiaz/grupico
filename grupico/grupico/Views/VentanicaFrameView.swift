@@ -6,7 +6,7 @@ struct VentanicaFrameView: View {
 
     var body: some View {
         NativeTabStrip(group: group, windows: group.windows, selectedID: group.selectedID,
-                       tint: group.tintColor, store: store)
+                       tint: group.tintColor, workspaces: store.workspaces, store: store)
             .frame(maxWidth: .infinity)
             .frame(height: WindowGeometry.header)
             .contentShape(Rectangle())
@@ -22,6 +22,7 @@ struct VentanicaTabView: View {
     let member: ManagedWindow
     let selected: Bool
     let tint: NSColor?
+    let workspaceName: String?
     let group: Ventanica
     let store: WorkspaceStore
 
@@ -35,9 +36,9 @@ struct VentanicaTabView: View {
         }
         .frame(height: 28)
         .modifier(appearance)
-        .help(member.label)
+        .help(workspaceName.map { "\(member.label)\nEspacio de trabajo: \($0)" } ?? member.label)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(member.tabName)
+        .accessibilityLabel(workspaceName.map { "\(member.tabName), espacio de trabajo: \($0)" } ?? member.tabName)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { store.selectTab(member, in: group) }
         .accessibilityAction(named: "Renombrar…") { store.rename(member, in: group) }
@@ -52,8 +53,7 @@ struct VentanicaTabView: View {
                     Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize)
                 }
                 if icon == nil || width >= TabStripLayout.minimumWidth + TabStripLayout.iconSpacing + 12 {
-                    Text(member.tabName).font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    title(width: width, showsIcon: icon != nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,5 +79,26 @@ struct VentanicaTabView: View {
             }
         }
         .padding(.trailing, TabStripLayout.trailingInset).frame(height: 28)
+    }
+
+    private func title(width: CGFloat, showsIcon: Bool) -> some View {
+        let iconWidth = showsIcon ? TabStripLayout.iconSize + TabStripLayout.iconSpacing : 0
+        let closeWidth = TabStripLayout.showsCloseButton(width: width, controls: controls) ? TabStripLayout.closeSize + 6 : 0
+        let available = width - TabStripLayout.leadingInset - TabStripLayout.trailingInset - iconWidth - closeWidth
+        let badgeWidth = workspaceName.map {
+            min(WorkspaceBadge.preferredWidth(for: $0), max(0, available - 24 - WorkspaceBadge.spacing))
+        } ?? 0
+        return HStack(spacing: WorkspaceBadge.spacing) {
+            Text(member.tabName)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let workspaceName, badgeWidth >= 18 {
+                WorkspaceBadge(name: workspaceName, width: badgeWidth,
+                               foreground: appearance.contrastingForeground ?? .primary)
+                    .layoutPriority(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

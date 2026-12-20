@@ -9,11 +9,6 @@ struct GrupicoSettings: View {
         TabView {
             settingsRow("Atajos de teclado:") {
                 Toggle("Cambiar de pestaña usando ⌘1, ⌘2, etc", isOn: Bindable(store).tabShortcutsEnabled)
-                    .disabled(store.workspacesEnabled)
-                if store.workspacesEnabled {
-                    Text("Los atajos ⌘1…⌘9 cambian de espacio de trabajo mientras ese modo está activo.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
             }
             .toggleStyle(.checkbox)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -292,14 +287,12 @@ private struct AutomaticGroupingView: View {
 struct ListButtons: View {
     let noun: String
     let canRemove: Bool
-    var canAdd = true
     let add: () -> Void
     let remove: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             Button(action: add) { Image(systemName: "plus").frame(width: 28, height: 22) }
-                .disabled(!canAdd)
                 .help("Añadir " + noun)
             Divider()
             Button(action: remove) { Image(systemName: "minus").frame(width: 28, height: 22) }

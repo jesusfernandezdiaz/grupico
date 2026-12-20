@@ -8,6 +8,8 @@ final class WorkspaceStore {
     var hasAccess = false
     private let shortcuts = TabShortcutMonitor()
     @ObservationIgnored private var workspaceSelectionRevision = 0
+    @ObservationIgnored private var synchronizingWorkspaceRevision: Int?
+    @ObservationIgnored private var lastWorkspaceActivation: WorkspaceSelection?
     var tabShortcutsEnabled = UserDefaults.standard.object(forKey: "tabShortcutsEnabled") as? Bool ?? true {
         didSet {
             guard oldValue != tabShortcutsEnabled else { return }
@@ -15,18 +17,10 @@ final class WorkspaceStore {
             updateShortcuts()
         }
     }
-    var workspacesEnabled = UserDefaults.standard.bool(forKey: "workspacesEnabled") {
-        didSet {
-            guard oldValue != workspacesEnabled else { return }
-            workspaceSelectionRevision += 1
-            UserDefaults.standard.set(workspacesEnabled, forKey: "workspacesEnabled")
-            updateShortcuts()
-        }
-    }
     var workspaces = UserDefaults.standard.data(forKey: "workspaces")
         .flatMap { try? JSONDecoder().decode([WorkspaceDefinition].self, from: $0) } ?? [] {
         didSet {
-            workspaceSelectionRevision += 1
+            cancelWorkspaceSynchronization()
             if let data = try? JSONEncoder().encode(workspaces) {
                 UserDefaults.standard.set(data, forKey: "workspaces")
             }
@@ -222,20 +216,15 @@ final class WorkspaceStore {
 
     func selectTab(_ window: ManagedWindow, in group: Ventanica) {
         guard let member = group.windows.first(where: { $0.id == window.id }) else { return }
-        // A manual selection supersedes any workspace switch still restoring
-        // other groups, even when the chosen tab has no matching workspace.
-        workspaceSelectionRevision += 1
-        if workspacesEnabled,
-           let index = workspaces.firstIndex(where: { $0.matches(member.tabName) }),
-           requestWorkspace(index, from: group, focused: member, preservingOriginSelection: true) {
-            return
-        }
         controllers[group.id]?.requestSelection(member.id)
     }
 
     func controller(for groupID: UUID) -> VentanicaWindowController? { controllers[groupID] }
 
-    func beginFrameInteraction() { draggedTab = nil }
+    func beginFrameInteraction() {
+        cancelWorkspaceSynchronization()
+        draggedTab = nil
+    }
 
     var canActivateFromFrame: Bool {
         draggedTab == nil && Date().timeIntervalSince(lastTabDrop) > 0.3
@@ -333,67 +322,95 @@ final class WorkspaceStore {
     }
 
     private func updateShortcuts() {
-        guard tabShortcutsEnabled || workspacesEnabled, hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
+        guard tabShortcutsEnabled, hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
         shortcuts.start { [weak self] index in
             guard let self, self.hasAccess, self.draggedTab == nil, NSEvent.pressedMouseButtons == 0,
                   NSApp.modalWindow == nil, !NSApp.isActive else { return false }
             // Resolve the actual focused window, including apps with windows in
             // several groups. requestSelection defers activation until after the tap.
-            let candidates = self.workspacesEnabled ? self.groups : self.groups.filter { $0.windows.indices.contains(index) }
+            let candidates = self.groups.filter { $0.windows.indices.contains(index) }
             guard let focused = self.accessibility.focusedWindow(in: candidates.flatMap(\.windows)),
                   let group = self.group(containing: focused),
                   let controller = self.controllers[group.id] else { return false }
-            if self.workspacesEnabled {
-                return self.requestWorkspace(index, from: group, focused: focused)
-            }
             controller.requestSelection(group.windows[index].id)
             return true
         }
     }
 
-    private func requestWorkspace(_ index: Int, from origin: Ventanica, focused: ManagedWindow,
-                                  preservingOriginSelection: Bool = false) -> Bool {
-        guard workspaces.indices.contains(index) else { return false }
-        let workspace = workspaces[index]
-        let matches = WorkspaceSelection.matches(workspace, in: groups)
-        guard !matches.isEmpty else { return false }
+    func cancelWorkspaceSynchronization() {
         workspaceSelectionRevision += 1
+        synchronizingWorkspaceRevision = nil
+        lastWorkspaceActivation = nil
+    }
+
+    var isSynchronizingWorkspaces: Bool { synchronizingWorkspaceRevision != nil }
+
+    func windowDeactivated(in group: Ventanica) {
+        guard !isSynchronizingWorkspaces, lastWorkspaceActivation?.groupID == group.id else { return }
+        // Returning from an ungrouped window is a new activation, even when
+        // this group's selected tab has not changed in the meantime.
+        cancelWorkspaceSynchronization()
+    }
+
+    func windowActivated(_ window: ManagedWindow, in origin: Ventanica, explicit: Bool = false) {
+        guard hasAccess, !workspaces.isEmpty, draggedTab == nil,
+              origin.selectedID == window.id,
+              let member = origin.windows.first(where: { $0.id == window.id }) else { return }
+        // AX notifications generated by this batch are consequences of the
+        // original activation, not new workspace requests.
+        guard explicit || (!isSynchronizingWorkspaces && NSEvent.pressedMouseButtons == 0) else { return }
+        let activation = WorkspaceSelection(groupID: origin.id, windowID: member.id)
+        guard explicit || lastWorkspaceActivation != activation else { return }
+        cancelWorkspaceSynchronization()
+        lastWorkspaceActivation = activation
+        guard let workspace = WorkspaceDefinition.match(member.tabName, workspaces: workspaces) else { return }
+        let matches = WorkspaceSelection.matches(workspace, in: groups).filter { $0.groupID != origin.id }
+        guard !matches.isEmpty else { return }
         let revision = workspaceSelectionRevision
-        // Defer all AX writes until after the event tap has consumed the key.
+        synchronizingWorkspaceRevision = revision
+        // The originating tab has already been selected. Defer only the other
+        // groups, keeping selection out of the AX notification callback.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.hasAccess, self.workspacesEnabled, self.draggedTab == nil,
-                  self.workspaceSelectionRevision == revision,
-                  self.workspaces.indices.contains(index), self.workspaces[index] == workspace else { return }
+            guard let self else { return }
+            guard self.hasAccess, self.draggedTab == nil,
+                  self.workspaceSelectionRevision == revision, origin.selectedID == member.id else {
+                if self.synchronizingWorkspaceRevision == revision { self.synchronizingWorkspaceRevision = nil }
+                return
+            }
             let batch = DispatchGroup()
-            for match in matches where match.groupID != origin.id {
+            for match in matches {
                 guard let controller = self.controllers[match.groupID] else { continue }
                 batch.enter()
-                controller.selectForWorkspace(match.windowID, activating: false) { batch.leave() }
+                controller.selectForWorkspace(match.windowID) { batch.leave() }
             }
             // A group can still be finishing its minimization. Wait for those
             // restorations too, then return focus only for the latest request.
             batch.notify(queue: .main) { [weak self] in
-                guard let self, self.hasAccess, self.workspacesEnabled,
-                      !NSApp.isActive || preservingOriginSelection,
+                guard let self else { return }
+                defer {
+                    if self.synchronizingWorkspaceRevision == revision { self.synchronizingWorkspaceRevision = nil }
+                }
+                guard self.hasAccess, !NSApp.isActive,
                       self.draggedTab == nil, self.workspaceSelectionRevision == revision else { return }
-                // A manual click may choose a later matching tab in this group.
-                // Keep that exact tab while the other groups use their first match.
-                let target = preservingOriginSelection ? focused.id
-                    : matches.first { $0.groupID == origin.id }?.windowID ?? focused.id
-                self.controllers[origin.id]?.selectForWorkspace(target, activating: true)
+                // Restore focus without selecting the originating tab again or
+                // triggering another synchronization.
+                self.controllers[origin.id]?.restoreFocusAfterWorkspace(member.id)
             }
         }
-        return true
     }
 
     private func startWindowInteractionMonitor() {
         guard windowInteractionMonitor == nil else { return }
         // Mouse input wakes geometry tracking without a permanent display loop.
         // Click completion still reconciles focus even without an AX notice.
-        windowInteractionMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+        windowInteractionMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, self.hasAccess,
                       let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+                if (event.type == .leftMouseDown || event.type == .keyDown), self.isSynchronizingWorkspaces {
+                    self.cancelWorkspaceSynchronization()
+                }
+                guard event.type != .keyDown else { return }
                 for group in self.groups where group.windows.contains(where: { $0.pid == pid }) {
                     if event.type == .leftMouseUp {
                         self.controllers[group.id]?.scheduleFocusReconciliation()

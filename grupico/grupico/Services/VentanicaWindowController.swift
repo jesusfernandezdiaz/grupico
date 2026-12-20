@@ -55,7 +55,10 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             icon: UserDefaults.standard.object(forKey: "showTabIcon") as? Bool ?? true,
             closeButton: UserDefaults.standard.object(forKey: "showTabCloseButton") as? Bool ?? true
         )
-        let widths = group.windows.map { NativeTabCell.preferredWidth(for: $0, controls: controls) }
+        let widths = group.windows.map {
+            NativeTabCell.preferredWidth(for: $0, controls: controls,
+                                        workspaceName: WorkspaceDefinition.match($0.tabName, workspaces: store.workspaces)?.displayName)
+        }
         stripWidth = TabStripLayout.frames(widths: widths, gapIndex: nil, gapWidth: 0).width
         let headerFrame = WindowGeometry.tabPanel(above: content, stripWidth: stripWidth)
         let window = VentanicaPanel(contentRect: headerFrame,
@@ -117,6 +120,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func requestSelection(_ id: CGWindowID) {
+        store?.cancelWorkspaceSynchronization()
         pendingSelection = id
         DispatchQueue.main.async { [weak self] in
             guard let self, self.pendingSelection == id, !self.closing else { return }
@@ -125,15 +129,23 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func selectForWorkspace(_ id: CGWindowID, activating: Bool, completion: (() -> Void)? = nil) {
+    func selectForWorkspace(_ id: CGWindowID, completion: (() -> Void)? = nil) {
         pendingSelection = nil
         pendingActivation = nil
         if isGroupMinimized {
-            restoreGroup(selecting: id, activating: activating, completion: completion)
+            restoreGroup(selecting: id, activating: false, completion: completion)
         } else {
-            select(id, activating: activating, forceRaise: true)
+            select(id, activating: false, forceRaise: true)
             completion?()
         }
+    }
+
+    func restoreFocusAfterWorkspace(_ id: CGWindowID) {
+        guard !closing, !isGroupMinimized, pendingSelection == nil,
+              let store, let selected = group.selected, selected.id == id else { return }
+        pendingActivation = NSWorkspace.shared.frontmostApplication?.processIdentifier == selected.pid ? nil : id
+        store.accessibility.raise(selected)
+        panel?.showHeader(behind: id)
     }
 
     private func requestGroupActivation() {
@@ -172,16 +184,20 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
 
     private func reconcileFocusedWindow() {
         guard !closing, !selecting, !synchronizationPaused, !headerInteraction,
-              let store, store.hasAccess, store.draggedTab == nil else { return }
+              let store, store.hasAccess, !store.isSynchronizingWorkspaces, store.draggedTab == nil else { return }
         if let selected = group.selected, store.accessibility.isMinimized(selected) {
             minimizeGroup(from: selected.id)
             return
         }
         guard pendingSelection == nil, pendingActivation == nil,
-              let window, !window.isMiniaturized,
-              let focused = store.accessibility.focusedWindow(in: group.windows) else { return }
+              let window, !window.isMiniaturized else { return }
+        guard let focused = store.accessibility.focusedWindow(in: group.windows) else {
+            store.windowDeactivated(in: group)
+            return
+        }
         if focused.id == group.selectedID {
             reorderHeaderBehindFrontGroup(focused)
+            store.windowActivated(focused, in: group)
             return
         }
         guard let actual = store.accessibility.windowServerFrame(focused) else { return }
@@ -199,6 +215,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         }
         reorderHeaderBehindFrontGroup(focused)
         resumeSynchronization()
+        store.windowActivated(focused, in: group)
     }
 
     private func reorderHeaderBehindFrontGroup(_ focused: ManagedWindow) {
@@ -223,6 +240,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
                 // Already at the front: repair only the header if necessary.
                 // Raising every inactive tab again can flash its contents.
                 reorderHeaderBehindFrontGroup(selected)
+                store.windowActivated(selected, in: group, explicit: true)
                 return
             }
         }
@@ -272,6 +290,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         if !forceRaise, !bringingGroupForward, !synchronizationPaused, id == group.selectedID, window.isVisible, !window.isMiniaturized,
            store.accessibility.isFocused(next) {
             panel?.showHeader(behind: id)
+            if activating { store.windowActivated(next, in: group, explicit: true) }
             return true
         }
         selecting = true
@@ -301,6 +320,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         pendingActivation = activating && NSWorkspace.shared.frontmostApplication?.processIdentifier != next.pid ? id : nil
         store.accessibility.raise(next, activating: activating, focusing: activating)
         panel?.showHeader(behind: id)
+        if activating { store.windowActivated(next, in: group, explicit: true) }
         return true
     }
 

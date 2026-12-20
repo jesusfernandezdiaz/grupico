@@ -12,7 +12,7 @@ enum WorkspaceChecks {
         ])
         let workspaces = [inspiration, development]
         let saved = try JSONDecoder().decode([WorkspaceDefinition].self, from: JSONEncoder().encode(workspaces))
-        precondition(saved == workspaces, "Names, keywords, IDs and shortcut order must survive persistence")
+        precondition(saved == workspaces, "Names, keywords, IDs and workspace priority must survive persistence")
         precondition(inspiration.matches("Tablero INSPI — Safari"))
         precondition(inspiration.matches("desins — Diseño"))
         precondition(!inspiration.matches("Inicio"))
@@ -37,7 +37,7 @@ enum WorkspaceChecks {
         ], "Select the first matching tab in every group, regardless of keyword order or selected tab")
         precondition(WorkspaceSelection.matches(saved[1], in: groups) == [.init(groupID: second.id, windowID: 4)])
         precondition(first.selectedID == 1 && second.selectedID == 4 && unmatched.selectedID == 6,
-                     "Resolving a shortcut must not perform activation within the event tap")
+                     "Resolving workspace matches must not activate windows")
         first.windows.swapAt(1, 2)
         precondition(WorkspaceSelection.matches(inspiration, in: groups).first?.windowID == 3,
                      "Matching must follow the current tab order")
