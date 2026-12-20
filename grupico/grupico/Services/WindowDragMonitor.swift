@@ -6,7 +6,6 @@ final class WindowDragMonitor {
     private var monitor: Any?
     private var dragged: ManagedWindow?
     private var lastUpdate = Date.distantPast
-    var isEnabled: () -> Bool = { true }
     var mayDrag: (ManagedWindow) -> Bool = { _ in true }
     var onHover: (ManagedWindow?, CGPoint) -> Void = { _, _ in }
     var onDrop: (ManagedWindow, CGPoint) -> Void = { _, _ in }
@@ -28,7 +27,7 @@ final class WindowDragMonitor {
     }
 
     private func handle(_ event: NSEvent) {
-        guard isEnabled(), accessibility.isTrusted else {
+        guard accessibility.isTrusted else {
             dragged = nil
             onHover(nil, NSEvent.mouseLocation)
             return

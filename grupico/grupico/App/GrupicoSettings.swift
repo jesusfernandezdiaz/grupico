@@ -17,10 +17,10 @@ struct GrupicoSettings: View {
             .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettingsView()
                 .tabItem { Label("Apariencia", systemImage: "paintpalette") }
-            TabRulesView(store: store)
-                .tabItem { Label("Reglas de pestañas", systemImage: "list.bullet.rectangle") }
-            AutomaticGroupingView(store: store)
-                .tabItem { Label("Agrupar automáticamente", systemImage: "rectangle.stack") }
+            RulesSettingsView(store: store)
+                .padding(.top, 12)
+                .padding([.horizontal, .bottom], 20)
+                .tabItem { Label("Reglas", systemImage: "list.bullet.rectangle") }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Grupico no juntará automáticamente las ventanas de estas apps.")
                 AppList(entries: Bindable(store).excludedApps)
@@ -71,6 +71,36 @@ private func settingsRow<Content: View>(_ title: LocalizedStringKey,
         Text(title).frame(width: 168, alignment: .trailing)
         VStack(alignment: .leading, spacing: 6, content: controls)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct RulesSettingsView: NSViewRepresentable {
+    let store: WorkspaceStore
+
+    func makeNSView(context: Context) -> NSTabView {
+        let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 560, height: 348))
+        tabs.tabPosition = .top
+        tabs.tabViewBorderType = .bezel
+        tabs.font = .systemFont(ofSize: NSFont.systemFontSize(for: .regular))
+        tabs.allowsTruncatedLabels = false
+        tabs.addTabViewItem(item("Pestañas", content: TabRulesView(store: store)))
+        tabs.addTabViewItem(item("Grupos", content: AutomaticGroupingView(store: store)))
+        tabs.selectTabViewItem(at: 0)
+        return tabs
+    }
+
+    private func item<Content: View>(_ label: String, content: Content) -> NSTabViewItem {
+        let item = NSTabViewItem(identifier: label)
+        item.label = label
+        let host = NSHostingView(rootView: content.padding(16))
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        item.view = host
+        return item
+    }
+
+    func updateNSView(_ tabs: NSTabView, context: Context) {
+        // Both hosted views observe the shared store directly. AppKit owns selection.
     }
 }
 
@@ -171,7 +201,6 @@ private struct TabRulesView: View {
             case nil: break
             }
         }
-        .padding(20)
     }
 }
 
@@ -239,7 +268,6 @@ private struct AutomaticGroupingView: View {
             Text("Cada app puede estar en un solo grupo. Las apps excluidas se ignoran.")
                 .font(.callout).foregroundStyle(.secondary)
         }
-        .padding(20)
         .onAppear { if selectedRule == nil { selectedID = store.appRules.first?.id } }
     }
 

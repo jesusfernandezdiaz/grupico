@@ -6,7 +6,6 @@ final class WorkspaceStore {
     let accessibility = AccessibilityService()
     var groups: [Ventanica] = []
     var hasAccess = false
-    var monitoringEnabled = true
     private let shortcuts = TabShortcutMonitor()
     var tabShortcutsEnabled = UserDefaults.standard.object(forKey: "tabShortcutsEnabled") as? Bool ?? true {
         didSet {
@@ -81,7 +80,6 @@ final class WorkspaceStore {
     func start() {
         guard timer == nil else { return }
         let monitor = WindowDragMonitor(accessibility: accessibility)
-        monitor.isEnabled = { [weak self] in self?.monitoringEnabled == true }
         monitor.mayDrag = { [weak self] window in self?.group(containing: window) == nil }
         monitor.onHover = { [weak self] source, point in self?.hover(source, at: point) }
         monitor.onDrop = { [weak self] source, point in self?.drop(source, at: point) }
@@ -365,7 +363,6 @@ final class WorkspaceStore {
             }
         }
         guard trusted else { return }
-        if !monitoringEnabled { presentation.hideHighlight() }
         // Keep synchronous health queries out of drag/resize tracking entirely.
         guard NSEvent.pressedMouseButtons == 0 else { return }
         let members = groups.flatMap(\.windows)
@@ -454,7 +451,7 @@ final class WorkspaceStore {
     }
 
     private func hover(_ source: ManagedWindow?, at point: CGPoint) {
-        guard monitoringEnabled, let source, let destination = destination(for: source, at: point) else {
+        guard let source, let destination = destination(for: source, at: point) else {
             presentation.hideHighlight()
             return
         }

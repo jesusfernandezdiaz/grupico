@@ -26,7 +26,6 @@ struct GrupicoApp: App {
         .commands {
             CommandGroup(replacing: .newItem) { }
             CommandMenu("Grupico") {
-                Toggle("Detectar Control + arrastrar", isOn: Bindable(store).monitoringEnabled)
                 Button("Separar todos los grupos") { store.dissolveAll() }.disabled(store.groups.isEmpty)
             }
         }
@@ -77,11 +76,8 @@ private struct StatusMenu: View {
             Button("Recuperar ventanas pendientes") { store.recoverWindows() }
                 .disabled(!store.hasAccess)
         }
-        Toggle("Agrupar ventanas automáticamente", isOn: Bindable(store).autoGroupWindows)
-        Button("Agrupar apps en grupos") { store.groupAppsInGrupico() }
+        Button("Agrupar apps") { store.groupAppsInGrupico() }
             .disabled(!store.hasAccess || store.isGroupingApps)
-        Toggle("Detectar Control + arrastrar", isOn: Bindable(store).monitoringEnabled)
-        ForEach(store.groups) { group in Button(group.name) { store.show(group) } }
         Divider()
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
         Button("Ajustes…") { NSApp.activate(ignoringOtherApps: true); openSettings() }
