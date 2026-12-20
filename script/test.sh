@@ -41,3 +41,11 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   "$ROOT_DIR/tests/TabRenameChecks.swift" \
   -o "$ROOT_DIR/build/tests/TabRenameChecks"
 "$ROOT_DIR/build/tests/TabRenameChecks"
+xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
+  "$ROOT_DIR/grupico/grupico/Models/TabRenameRule.swift" \
+  "$ROOT_DIR/grupico/grupico/Models/ManagedWindow.swift" \
+  "$ROOT_DIR/grupico/grupico/Models/WorkspaceDefinition.swift" \
+  "$ROOT_DIR/grupico/grupico/Support/WorkspaceSelection.swift" \
+  "$ROOT_DIR/tests/WorkspaceChecks.swift" \
+  -o "$ROOT_DIR/build/tests/WorkspaceChecks"
+"$ROOT_DIR/build/tests/WorkspaceChecks"

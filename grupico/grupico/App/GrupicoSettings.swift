@@ -9,6 +9,11 @@ struct GrupicoSettings: View {
         TabView {
             settingsRow("Atajos de teclado:") {
                 Toggle("Cambiar de pestaña usando ⌘1, ⌘2, etc", isOn: Bindable(store).tabShortcutsEnabled)
+                    .disabled(store.workspacesEnabled)
+                if store.workspacesEnabled {
+                    Text("Los atajos ⌘1…⌘9 cambian de espacio de trabajo mientras ese modo está activo.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
             }
             .toggleStyle(.checkbox)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -21,6 +26,9 @@ struct GrupicoSettings: View {
                 .padding(.top, 12)
                 .padding([.horizontal, .bottom], 20)
                 .tabItem { Label("Reglas", systemImage: "list.bullet.rectangle") }
+            WorkspacesSettingsView(store: store)
+                .padding(20)
+                .tabItem { Label("Espacios de trabajo", systemImage: "square.grid.2x2") }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Grupico no juntará automáticamente las ventanas de estas apps.")
                 AppList(entries: Bindable(store).excludedApps)
@@ -28,7 +36,7 @@ struct GrupicoSettings: View {
             .padding(20)
                 .tabItem { Label("Apps excluidas", systemImage: "minus.circle") }
         }
-        .frame(width: 600, height: 380)
+        .frame(width: 680, height: 430)
     }
 }
 
@@ -281,15 +289,17 @@ private struct AutomaticGroupingView: View {
     }
 }
 
-private struct ListButtons: View {
+struct ListButtons: View {
     let noun: String
     let canRemove: Bool
+    var canAdd = true
     let add: () -> Void
     let remove: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
             Button(action: add) { Image(systemName: "plus").frame(width: 28, height: 22) }
+                .disabled(!canAdd)
                 .help("Añadir " + noun)
             Divider()
             Button(action: remove) { Image(systemName: "minus").frame(width: 28, height: 22) }

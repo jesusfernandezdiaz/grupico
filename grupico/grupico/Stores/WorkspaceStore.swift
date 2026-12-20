@@ -7,11 +7,29 @@ final class WorkspaceStore {
     var groups: [Ventanica] = []
     var hasAccess = false
     private let shortcuts = TabShortcutMonitor()
+    @ObservationIgnored private var workspaceSelectionRevision = 0
     var tabShortcutsEnabled = UserDefaults.standard.object(forKey: "tabShortcutsEnabled") as? Bool ?? true {
         didSet {
             guard oldValue != tabShortcutsEnabled else { return }
             UserDefaults.standard.set(tabShortcutsEnabled, forKey: "tabShortcutsEnabled")
             updateShortcuts()
+        }
+    }
+    var workspacesEnabled = UserDefaults.standard.bool(forKey: "workspacesEnabled") {
+        didSet {
+            guard oldValue != workspacesEnabled else { return }
+            workspaceSelectionRevision += 1
+            UserDefaults.standard.set(workspacesEnabled, forKey: "workspacesEnabled")
+            updateShortcuts()
+        }
+    }
+    var workspaces = UserDefaults.standard.data(forKey: "workspaces")
+        .flatMap { try? JSONDecoder().decode([WorkspaceDefinition].self, from: $0) } ?? [] {
+        didSet {
+            workspaceSelectionRevision += 1
+            if let data = try? JSONEncoder().encode(workspaces) {
+                UserDefaults.standard.set(data, forKey: "workspaces")
+            }
         }
     }
     private let creationMonitor = WindowCreationMonitor()
@@ -306,19 +324,52 @@ final class WorkspaceStore {
     }
 
     private func updateShortcuts() {
-        guard tabShortcutsEnabled, hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
+        guard tabShortcutsEnabled || workspacesEnabled, hasAccess, !groups.isEmpty else { shortcuts.stop(); return }
         shortcuts.start { [weak self] index in
             guard let self, self.hasAccess, self.draggedTab == nil, NSEvent.pressedMouseButtons == 0,
                   NSApp.modalWindow == nil, !NSApp.isActive else { return false }
             // Resolve the actual focused window, including apps with windows in
             // several groups. requestSelection defers activation until after the tap.
-            let candidates = self.groups.filter { $0.windows.indices.contains(index) }
+            let candidates = self.workspacesEnabled ? self.groups : self.groups.filter { $0.windows.indices.contains(index) }
             guard let focused = self.accessibility.focusedWindow(in: candidates.flatMap(\.windows)),
                   let group = self.group(containing: focused),
                   let controller = self.controllers[group.id] else { return false }
+            if self.workspacesEnabled {
+                return self.requestWorkspace(index, from: group, focused: focused)
+            }
             controller.requestSelection(group.windows[index].id)
             return true
         }
+    }
+
+    private func requestWorkspace(_ index: Int, from origin: Ventanica, focused: ManagedWindow) -> Bool {
+        guard workspaces.indices.contains(index) else { return false }
+        let workspace = workspaces[index]
+        let matches = WorkspaceSelection.matches(workspace, in: groups)
+        guard !matches.isEmpty else { return false }
+        workspaceSelectionRevision += 1
+        let revision = workspaceSelectionRevision
+        // Defer all AX writes until after the event tap has consumed the key.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hasAccess, self.workspacesEnabled, self.draggedTab == nil,
+                  self.workspaceSelectionRevision == revision,
+                  self.workspaces.indices.contains(index), self.workspaces[index] == workspace else { return }
+            let batch = DispatchGroup()
+            for match in matches where match.groupID != origin.id {
+                guard let controller = self.controllers[match.groupID] else { continue }
+                batch.enter()
+                controller.selectForWorkspace(match.windowID, activating: false) { batch.leave() }
+            }
+            // A group can still be finishing its minimization. Wait for those
+            // restorations too, then return focus only for the latest request.
+            batch.notify(queue: .main) { [weak self] in
+                guard let self, self.hasAccess, self.workspacesEnabled, !NSApp.isActive,
+                      self.draggedTab == nil, self.workspaceSelectionRevision == revision else { return }
+                let target = matches.first { $0.groupID == origin.id }?.windowID ?? focused.id
+                self.controllers[origin.id]?.selectForWorkspace(target, activating: true)
+            }
+        }
+        return true
     }
 
     private func startWindowInteractionMonitor() {

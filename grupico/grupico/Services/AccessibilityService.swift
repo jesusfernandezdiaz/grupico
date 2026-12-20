@@ -151,7 +151,7 @@ final class AccessibilityService {
         return moved == .success && resized == .success
     }
 
-    func raise(_ window: ManagedWindow, activating: Bool = true) {
+    func raise(_ window: ManagedWindow, activating: Bool = true, focusing: Bool = true) {
         let application = AXUIElementCreateApplication(window.pid)
         if activating {
             if let running = NSRunningApplication(processIdentifier: window.pid) {
@@ -162,7 +162,7 @@ final class AccessibilityService {
             // activation. Raising a window alone does not give it keyboard focus.
             _ = AXUIElementSetAttributeValue(application, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         }
-        if activating || NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid {
+        if focusing && (activating || NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid) {
             _ = AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
             var settable = DarwinBoolean(false)
             if AXUIElementIsAttributeSettable(application, kAXFocusedWindowAttribute as CFString, &settable) == .success,
