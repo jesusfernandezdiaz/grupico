@@ -56,13 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         !store.accessibility.isTrusted
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard store.prepareToQuit() else {
-            let alert = NSAlert()
-            alert.messageText = "Quedan ventanas por restaurar"
-            alert.informativeText = "Comprueba el permiso de Accesibilidad y que las apps respondan. Grupico seguirá abierto para que puedas recuperar las ventanas."
-            alert.runModal()
-            return .terminateCancel
-        }
+        store.prepareToQuit()
         return .terminateNow
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

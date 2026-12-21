@@ -8,6 +8,11 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   -o "$ROOT_DIR/build/tests/WindowGeometryChecks"
 "$ROOT_DIR/build/tests/WindowGeometryChecks"
 xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
+  "$ROOT_DIR/grupico/grupico/Support/WindowRestoration.swift" \
+  "$ROOT_DIR/tests/WindowRestorationChecks.swift" \
+  -o "$ROOT_DIR/build/tests/WindowRestorationChecks"
+"$ROOT_DIR/build/tests/WindowRestorationChecks"
+xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   "$ROOT_DIR/grupico/grupico/Support/WindowStack.swift" \
   "$ROOT_DIR/tests/WindowStackChecks.swift" \
   -o "$ROOT_DIR/build/tests/WindowStackChecks"

@@ -32,11 +32,13 @@ Por ejemplo, crea **Inspiración** con `inspi` y `desins`, y **Desarrollos** con
 
 Las pestañas que pertenecen a un espacio muestran su nombre a continuación del título, separado por cuatro espacios y con la misma tipografía, al 50 % de opacidad. Ese nombre sigue la misma prioridad de coincidencias que la sincronización y se actualiza al cambiar el título o los ajustes del espacio.
 
-**Juntar ventanas automáticamente** está activado por defecto y recuerda la elección al reiniciar. Al iniciar Grupico, activar el ajuste o conceder Accesibilidad, agrupa una vez las ventanas compatibles que ya están abiertas en el escritorio actual. Al abrir una segunda ventana compatible de una app, Grupico reúne sus ventanas en el escritorio actual. Si ya hay un grupo de esa app, añade la nueva pestaña. Utiliza notificaciones de Accesibilidad y no hace búsquedas periódicas. Desactivar la opción mantiene los grupos existentes.
+**Juntar ventanas automáticamente** está activado por defecto y recuerda la elección al reiniciar. Al iniciar Grupico, activar el ajuste o conceder Accesibilidad, agrupa una vez las ventanas compatibles de todos los escritorios. Mantiene grupos independientes por escritorio, sin trasladar ventanas entre ellos. Al abrir una segunda ventana compatible de una app, reúne sus ventanas en el escritorio al que pertenecen; si ya hay un grupo allí, añade la nueva pestaña. Utiliza notificaciones de Accesibilidad y no hace búsquedas periódicas. Si macOS no proporciona la pertenencia a escritorios, procesa cada escritorio al visitarlo. Desactivar la opción mantiene los grupos existentes.
 
-Al pulsar **Agrupar apps en grupos**, en el menú del icono de la barra de macOS, se crea un grupo por cada app con al menos dos ventanas compatibles en el espacio actual. Cada grupo toma el nombre de su app y conserva como seleccionada su ventana que estaba delante. Solo cuenta ventanas normales, no minimizadas y que permitan moverse y redimensionarse. Las ventanas de otros espacios quedan fuera. Si ya existe un grupo de esa app, añade las ventanas sueltas a él; conserva las agrupaciones mixtas creadas manualmente. Repetir la acción no duplica pestañas. La agrupación por apps no activa sucesivamente sus ventanas.
+Al pulsar **Agrupar apps en grupos**, en el menú del icono de la barra de macOS, se crea un grupo por cada app con al menos dos ventanas compatibles en el espacio actual. Cada grupo toma el nombre de su app y conserva como seleccionada su ventana que estaba delante. Solo cuenta ventanas normales, no minimizadas y que permitan moverse y redimensionarse. Las ventanas de otros espacios y las apps excluidas quedan fuera. Si ya existe un grupo de esa app en ese escritorio, añade las ventanas sueltas a él; conserva las agrupaciones mixtas creadas manualmente. Repetir la acción no duplica pestañas. La agrupación por apps no activa sucesivamente sus ventanas.
 
-El menú también permite mostrar grupos, pausar el gesto y separar todas las ventanas. Cerrar la pantalla de inicio mantiene la app funcionando. Salir normalmente restaura las ventanas antes de terminar; si una app no responde, Grupico conserva el grupo para reintentar la restauración.
+El menú también permite mostrar grupos, pausar el gesto y separar todas las ventanas. Cerrar la pantalla de inicio mantiene la app funcionando. **Salir de Grupico siempre cierra la app**: intenta restaurar las ventanas y, si alguna no responde o no acepta la restauración, la deja en su estado actual, sin alertas ni cancelación de la salida.
+
+Al salir se detienen primero la agrupación automática y la sincronización de ventanas. La restauración tiene un presupuesto breve de tiempo y llamadas AX limitadas; después se retiran todas las cabeceras, aunque queden ventanas sin restaurar. Las ventanas siguen abiertas en sus propias apps. **Separar todas** y **Recuperar ventanas pendientes** mantienen la posibilidad de reintentar mientras Grupico siga abierto.
 
 ## Cómo funciona y límites
 
@@ -54,7 +56,7 @@ macOS no ofrece una API pública para incrustar las ventanas de otro proceso en 
 - Las respuestas de sincronización llevan una revisión para descartar resultados antiguos después de mover, cambiar o trasladar ventanas. Los observadores se retiran al liberar ventanas o cerrar el grupo.
 - Mover la cabecera solo cambia posiciones; los tamaños solo se envían cuando cambian. Al terminar el gesto se comprueban los tamaños aceptados por las apps y se respeta el mayor tamaño mínimo, sin deshacer el redimensionado durante el arrastre.
 - Se pueden crear varios grupos. La incorporación admite ventanas sueltas; la fusión de grupos completos no está implementada.
-- Pantalla completa, Stage Manager y el movimiento entre Spaces no se coordinan en esta versión. Usa ventanas normales en el mismo escritorio.
+- La agrupación automática funciona por separado en cada escritorio. Pantalla completa, Stage Manager y trasladar grupos entre Spaces no se coordinan en esta versión. Las ventanas asignadas a varios escritorios quedan fuera de la agrupación automática.
 - Los grupos duran durante la sesión; no se restauran al reiniciar la app.
 - Mover pestañas entre grupos conserva la posición original guardada al agrupar la ventana por primera vez: **Liberar ventana** sigue recuperando esa posición. Si la app rechaza el traslado, la pestaña permanece en su grupo de origen.
 - Al forzar la salida o ante un fallo del proceso no se ejecuta la restauración. Las ventanas siguen perteneciendo a sus apps y pueden recuperarse desde sus menús Ventana o el Dock.
@@ -65,6 +67,10 @@ macOS no ofrece una API pública para incrustar las ventanas de otro proceso en 
 La integración de avisos de Accesibilidad, el seguimiento de movimientos nativos y la reconciliación del foco se han revisado tomando como referencia [Tabbed](https://github.com/zimengxiong/tabbed/tree/9481b628767921bd1af1b90c4d7448282c9757b6). La atribución y su licencia MIT se incluyen en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y en los recursos de la app. Grupico mantiene las pestañas inactivas debajo de las demás ventanas.
 
 La vía opcional de avisos y geometría de WindowServer se ha contrastado con el uso de SkyLight de [JankyBorders](https://github.com/FelixKratz/JankyBorders). La suscripción compartida, la entrega de avisos y la integración con la cabecera se implementan en `WindowServerMonitor`.
+
+La agrupación entre escritorios consulta su pertenencia mediante SkyLight y el identificador de cada ventana AX, con acceso solo de lectura. Esto evita confundir ventanas de distintos escritorios con las mismas coordenadas. Las exclusiones se comprueban por identificador y ruta de la app (incluidas apps auxiliares internas), y admiten tanto el identificador de Simulator como el de Device Hub.
+
+Excluir una app evita futuras agrupaciones por reglas y desde **Agrupar apps en grupos**; no separa los grupos que ya estaban creados. La agrupación manual con Control sigue disponible.
 
 ## Validación
 
@@ -95,6 +101,8 @@ La interacción entre procesos requiere la prueba manual con Accesibilidad activ
 Las comprobaciones automatizadas no miden la fluidez visual de todas las apps. Estos casos requieren una comprobación manual con las apps concretas y Accesibilidad activada:
 
 - Agrupar dos apps directamente al soltar con Control y comprobar que soltar sin Control no las agrupa.
+- Con tres escritorios, abrir dos ventanas de la misma app en cada uno y activar **Juntar ventanas automáticamente**: deben crearse tres grupos independientes, sin cambiar de escritorio ni trasladar ventanas. Repetir con una regla que reúna varias apps y con ventanas de igual tamaño y posición en distintos escritorios.
+- Excluir Simulator/Device Hub y abrir dos simuladores: deben permanecer sin agrupar tanto al arrancar como al crear más ventanas y al pulsar **Agrupar apps en grupos**. Comprobar también una exclusión guardada con el identificador antiguo de Simulator.
 - Con **Juntar ventanas automáticamente** activado, iniciar Grupico con dos ventanas de Finder abiertas. Comprobar que se agrupan sin usar el menú. Repetir concediendo Accesibilidad después del arranque. Abrir otras dos ventanas a la vez. Comprobar que hay un único grupo con cuatro pestañas. Desactivar el ajuste, reiniciar y comprobar que la siguiente ventana queda suelta.
 - Con la agrupación automática desactivada, arrancar con varias ventanas normales de Finder y otra app: no debe agruparlas hasta pulsar **Agrupar apps en grupos** en el menú del icono de la barra. Entonces debe aparecer un grupo por app con varias ventanas del espacio actual. Las apps con una sola ventana y las ventanas de otros espacios o minimizadas deben quedar sin agrupar. Repetir el arranque sin permiso y concederlo: tampoco debe agrupar hasta pulsar la opción del menú.
 - Repetir **Agrupar apps en grupos** desde el icono de la barra: no debe duplicar pestañas. Abrir otra ventana de una app ya agrupada y repetir: debe añadirse a su grupo. Probar también con dos ventanas superpuestas de igual tamaño y posición.

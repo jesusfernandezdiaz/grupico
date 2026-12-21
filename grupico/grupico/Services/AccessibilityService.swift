@@ -1,8 +1,10 @@
 import AppKit
 import ApplicationServices
+import OSLog
 
 @MainActor
 final class AccessibilityService {
+    private let restorationLogger = Logger(subsystem: "dev.ventanicas.mac", category: "Restoration")
     init() {
         // Bound cross-process waits, including descendant elements, when an app hangs.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
@@ -175,12 +177,21 @@ final class AccessibilityService {
     }
 
     @discardableResult
-    func restore(_ window: ManagedWindow) -> Bool {
+    func restore(_ window: ManagedWindow, timeout: Float = 0.5) -> Bool {
+        // The live layout worker uses 50 ms. Restoration must not inherit that
+        // drag-specific timeout when restoring inactive or off-desktop apps.
+        AXUIElementSetMessagingTimeout(window.element, timeout)
+        defer { AXUIElementSetMessagingTimeout(window.element, 0.25) }
         guard isAlive(window) else { return true }
-        let unminimized = ensureVisible(window)
-        let positioned = setFrame(window.originalFrame, window)
-        let minimized = isMinimized(window) == window.originallyMinimized || setMinimized(window.originallyMinimized, window)
-        return unminimized && positioned && minimized
+        let result = WindowRestoration.restore(frame: window.originalFrame, minimized: window.originallyMinimized,
+            readFrame: { self.frame(window.element) },
+            readMinimized: { self.value(window.element, kAXMinimizedAttribute) as? Bool },
+            writeFrame: { _ = self.setFrame($0, window) },
+            writeMinimized: { _ = self.setMinimized($0, window) })
+        if result != .restored {
+            restorationLogger.error("Restoration failed: window=\(window.id) pid=\(window.pid) reason=\(result.rawValue, privacy: .public)")
+        }
+        return result == .restored
     }
 
     func topWindowID(at point: CGPoint, excluding excludedID: CGWindowID) -> CGWindowID? {
@@ -207,11 +218,13 @@ final class AccessibilityService {
     }
 
     // Window-server metadata gives front-to-back order without recording screen contents.
-    // Match the AX window by PID and geometry; no private window-ID API is used.
+    // Current-desktop hit testing matches AX windows by geometry. All-desktop
+    // grouping uses exact read-only IDs because frames repeat across desktops.
     func visibleWindows(at point: CGPoint? = nil, excluding excludedID: CGWindowID? = nil, firstOnly: Bool = false,
-                        forPIDs targetPIDs: Set<pid_t>? = nil) -> [ManagedWindow] {
+                        forPIDs targetPIDs: Set<pid_t>? = nil, allSpaces: Bool = false) -> [ManagedWindow] {
+        let options: CGWindowListOption = allSpaces ? [.optionAll, .excludeDesktopElements] : [.optionOnScreenOnly, .excludeDesktopElements]
         guard isTrusted,
-              let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+              let entries = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
         var appWindows: [pid_t: [AXUIElement]] = [:]
         var result: [ManagedWindow] = []
         for entry in entries {
@@ -223,7 +236,8 @@ final class AccessibilityService {
                   let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
                   let cgFrame = CGRect(dictionaryRepresentation: bounds),
                   cgFrame.width > 120, cgFrame.height > 80,
-                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+                  !allSpaces || !app.isHidden else { continue }
             let expected = WindowGeometry.flip(cgFrame, mainScreenHeight: mainScreenHeight)
             if let point, !expected.contains(point) { continue }
             if appWindows[pid] == nil {
@@ -236,6 +250,11 @@ final class AccessibilityService {
                 // each AX element once instead of repeatedly matching the first.
                 guard !result.contains(where: { CFEqual($0.element, element) }),
                       value(element, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole else { return false }
+                if allSpaces {
+                    // Identical bounds on different desktops must never bind
+                    // one desktop's CG window to another desktop's AX element.
+                    return WindowSpaces.shared?.windowID(element) == id
+                }
                 guard let actual = frame(element) else { return false }
                 return abs(actual.minX - expected.minX) < 3 && abs(actual.minY - expected.minY) < 3
                     && abs(actual.width - expected.width) < 3 && abs(actual.height - expected.height) < 3

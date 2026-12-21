@@ -28,6 +28,7 @@ final class WorkspaceStore {
         }
     }
     private let creationMonitor = WindowCreationMonitor()
+    private var spaceObserver: NSObjectProtocol?
     var autoGroupWindows = UserDefaults.standard.object(forKey: "autoGroupWindows") as? Bool ?? true {
         didSet {
             guard oldValue != autoGroupWindows else { return }
@@ -71,8 +72,14 @@ final class WorkspaceStore {
     }
 
     private func automaticKey(_ pid: pid_t) -> GroupingKey? {
-        GroupingKey.resolve(pid: pid, bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
-                            rules: appRules, excluded: excludedApps)
+        groupingKey(pid, automatic: true)
+    }
+
+    private func groupingKey(_ pid: pid_t, automatic: Bool) -> GroupingKey? {
+        let app = NSRunningApplication(processIdentifier: pid)
+        return GroupingKey.resolve(pid: pid, bundleID: app?.bundleIdentifier,
+                                   rules: automatic ? appRules : [], excluded: excludedApps,
+                                   bundlePath: app?.bundleURL?.path)
     }
 
     var message: String?
@@ -81,6 +88,8 @@ final class WorkspaceStore {
     @ObservationIgnored lazy var tabDragging = LiveTabDragCoordinator(store: self)
     private(set) var recoveryWindows: [ManagedWindow] = []
     private(set) var isGroupingApps = false
+    private var isPreparingToQuit = false
+    private var groupingRevision = 0
     private var controllers: [UUID: VentanicaWindowController] = [:]
     private var timer: Timer?
     private var closureTracker = WindowClosureTracker<CGWindowID>()
@@ -93,7 +102,10 @@ final class WorkspaceStore {
     func start() {
         guard timer == nil else { return }
         let monitor = WindowDragMonitor(accessibility: accessibility)
-        monitor.mayDrag = { [weak self] window in self?.group(containing: window) == nil }
+        monitor.mayDrag = { [weak self] window in
+            guard let self, !self.isPreparingToQuit else { return false }
+            return self.group(containing: window) == nil
+        }
         monitor.onHover = { [weak self] source, point in self?.hover(source, at: point) }
         monitor.onDrop = { [weak self] source, point in self?.drop(source, at: point) }
         dragMonitor = monitor
@@ -107,50 +119,76 @@ final class WorkspaceStore {
     func requestAccess() { accessibility.requestAccess() }
 
     func groupAppsInGrupico(automatic: Bool = false) {
+        guard !isPreparingToQuit else { return }
         guard accessibility.isTrusted else {
             if !automatic { requestAccess() }
             return
         }
         guard !isGroupingApps else { return }
         isGroupingApps = true
+        let revision = groupingRevision
         // Let the menu finish tracking before moving any windows. Take one
-        // current-Space snapshot before the first group changes their geometry.
+        // snapshot before the first group changes any window geometry.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             defer { self.isGroupingApps = false }
-            guard !automatic || (self.autoGroupWindows && self.hasAccess) else { return }
-            self.groupCurrentSpaceWindowsByApp(automatic: automatic)
+            guard !self.isPreparingToQuit, self.groupingRevision == revision,
+                  !automatic || (self.autoGroupWindows && self.hasAccess) else { return }
+            self.groupWindowsByApp(automatic: automatic)
         }
     }
 
-    private func groupCurrentSpaceWindowsByApp(automatic: Bool) {
+    private struct GroupingCandidate {
+        let window: ManagedWindow
+        let desktop: UInt64?
+    }
+
+    private func groupingCandidates(allSpaces: Bool, forPIDs pids: Set<pid_t>? = nil) -> [GroupingCandidate] {
+        let spaces = allSpaces ? WindowSpaces.shared : nil
+        return accessibility.visibleWindows(forPIDs: pids, allSpaces: spaces != nil).compactMap { window in
+            guard !accessibility.isMinimized(window), accessibility.canManage(window) else { return nil }
+            if let spaces {
+                guard let desktop = spaces.desktop(window.id) else { return nil }
+                return GroupingCandidate(window: window, desktop: desktop)
+            }
+            return GroupingCandidate(window: window, desktop: nil)
+        }
+    }
+
+    private func groupWindowsByApp(automatic: Bool) {
         guard accessibility.isTrusted else { return }
-        let windows = accessibility.visibleWindows().filter {
-            !accessibility.isMinimized($0) && accessibility.canManage($0)
+        let candidates = groupingCandidates(allSpaces: automatic)
+        let batches = DesktopGroupingKey.partition(candidates) { candidate in
+            guard let app = groupingKey(candidate.window.pid, automatic: automatic) else { return nil }
+            return DesktopGroupingKey(app: app, desktop: candidate.desktop)
         }
-        var buckets: [GroupingKey: [ManagedWindow]] = [:]
-        var order: [GroupingKey] = []
-        for window in windows {
-            guard let key = automatic ? automaticKey(window.pid) : GroupingKey.process(window.pid) else { continue }
-            if buckets[key] == nil { order.append(key) }
-            buckets[key, default: []].append(window)
-        }
-        for key in order {
-            guard let members = buckets[key], members.count > 1 else { continue }
-            groupAppWindows(members, key: key)
+        for batch in batches where batch.members.count > 1 {
+            groupAppWindows(batch.members.map(\.window), key: batch.key.app)
         }
     }
 
     private func updateCreationMonitor() {
         guard hasAccess, autoGroupWindows else {
             creationMonitor.stop()
+            if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+            spaceObserver = nil
             return
         }
+        // If desktop metadata is unavailable, process each desktop when it
+        // becomes active. With metadata, startup/creation events already cover
+        // every desktop; rescanning on each switch would reattach detached tabs.
+        if spaceObserver == nil, WindowSpaces.shared == nil {
+            spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.groupAppsInGrupico(automatic: true) }
+            }
+        }
         // Creation notifications do not include windows already open when
-        // monitoring starts. Queue one scan, then listen only for new windows.
+        // monitoring starts. Scan every desktop once, then listen for new windows.
         groupAppsInGrupico(automatic: true)
         creationMonitor.start { [weak self] pid, created, launched in
-            guard let self, self.hasAccess, self.autoGroupWindows else { return true }
+            guard let self, !self.isPreparingToQuit, self.hasAccess, self.autoGroupWindows else { return true }
             guard let key = self.automaticKey(pid) else { return true }
             guard self.draggedTab == nil, !self.isGroupingApps else { return false }
             var pids: Set<pid_t> = [pid]
@@ -159,17 +197,23 @@ final class WorkspaceStore {
                     pids.formUnion(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
                 }
             }
-            let members = self.accessibility.visibleWindows(forPIDs: pids).filter {
-                !$0.originallyMinimized && self.accessibility.canManage($0)
+            let candidates = self.groupingCandidates(allSpaces: true, forPIDs: pids).filter {
+                self.automaticKey($0.window.pid) == key
             }
+            let members = candidates.map(\.window)
             // Ignore notifications for sheets, dialogs and other nonstandard windows.
             let notified = created.compactMap { element in
                 members.first { CFEqual(element, $0.element) }
             }
             let newMembers = launched && notified.isEmpty ? members.filter { $0.pid == pid } : notified
             guard !newMembers.isEmpty else { return false }
-            if members.count > 1 {
-                self.groupAppWindows(members, key: key, created: newMembers)
+            let batches = DesktopGroupingKey.partition(candidates) { DesktopGroupingKey(app: key, desktop: $0.desktop) }
+            for batch in batches {
+                let sameDesktop = batch.members.map(\.window)
+                let createdHere = newMembers.filter { member in sameDesktop.contains { $0.id == member.id } }
+                if sameDesktop.count > 1, !createdHere.isEmpty {
+                    self.groupAppWindows(sameDesktop, key: key, created: createdHere)
+                }
             }
             return launched || newMembers.count >= created.count
         }
@@ -188,8 +232,10 @@ final class WorkspaceStore {
         let additions = ordered.filter { created == nil || createdIDs.contains($0.id) }
         guard !additions.isEmpty else { return }
         // Preserve manual mixed groups and previously detached windows.
+        let memberIDs = Set(members.map(\.id))
         let destination = members.compactMap { group(containing: $0) }.first { group in
             group.windows.allSatisfy { window in
+                guard memberIDs.contains(window.id) else { return false }
                 switch key {
                 case .process(let pid): return window.pid == pid
                 case .rule: return automaticKey(window.pid) == key
@@ -228,7 +274,7 @@ final class WorkspaceStore {
     }
 
     var canActivateFromFrame: Bool {
-        draggedTab == nil && Date().timeIntervalSince(lastTabDrop) > 0.3
+        !isPreparingToQuit && draggedTab == nil && Date().timeIntervalSince(lastTabDrop) > 0.3
     }
 
     private var isRenamingTab: Bool {
@@ -286,7 +332,7 @@ final class WorkspaceStore {
 
     func dissolve(_ group: Ventanica) {
         controllers[group.id]?.pauseSynchronization()
-        defer { controllers[group.id]?.resumeSynchronization() }
+        defer { if !isPreparingToQuit { controllers[group.id]?.resumeSynchronization() } }
         let failed = group.windows.filter { !accessibility.restore($0) }
         if failed.isEmpty { removeFrame(group) }
         else {
@@ -303,19 +349,35 @@ final class WorkspaceStore {
         if recoveryWindows.isEmpty { message = nil }
     }
 
-    func prepareToQuit() -> Bool {
-        tabDragging.cancel()
-        dissolveAll()
-        recoverWindows()
-        guard groups.isEmpty, recoveryWindows.isEmpty else { return false }
-        shortcuts.stop()
+    func prepareToQuit() {
+        guard !isPreparingToQuit else { return }
+        isPreparingToQuit = true
+        groupingRevision += 1
+        cancelWorkspaceSynchronization()
         creationMonitor.stop()
-        timer?.invalidate()
-        timer = nil
+        shortcuts.stop()
         dragMonitor?.stop()
         stopWindowInteractionMonitor()
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        timer?.invalidate()
+        timer = nil
+        tabDragging.cancel()
+        for controller in controllers.values { controller.pauseSynchronization() }
+        // Quitting is unconditional. Give restoration a short overall budget
+        // and bounded AX calls; failures remain in their current app/desktop.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        var attempted = Set<CGWindowID>()
+        for window in groups.flatMap(\.windows) + recoveryWindows {
+            guard clock.now < deadline else { break }
+            if attempted.insert(window.id).inserted {
+                _ = accessibility.restore(window, timeout: 0.05)
+            }
+        }
+        for group in groups { removeFrame(group) }
+        recoveryWindows.removeAll()
         presentation.dismiss()
-        return true
     }
 
     private func removeFrame(_ group: Ventanica) {
@@ -357,7 +419,7 @@ final class WorkspaceStore {
     }
 
     func windowActivated(_ window: ManagedWindow, in origin: Ventanica, explicit: Bool = false) {
-        guard hasAccess, !workspaces.isEmpty, draggedTab == nil,
+        guard !isPreparingToQuit, hasAccess, !workspaces.isEmpty, draggedTab == nil,
               origin.selectedID == window.id,
               let member = origin.windows.first(where: { $0.id == window.id }) else { return }
         // AX notifications generated by this batch are consequences of the
@@ -432,6 +494,7 @@ final class WorkspaceStore {
     }
 
     private func poll() {
+        guard !isPreparingToQuit else { return }
         let trusted = accessibility.isTrusted
         if trusted != hasAccess {
             hasAccess = trusted

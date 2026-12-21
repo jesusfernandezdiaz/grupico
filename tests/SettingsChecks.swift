@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 @main
 struct SettingsChecks {
@@ -246,8 +247,20 @@ struct SettingsChecks {
             settings.present()
             check(settings.window === window && window.isVisible, "closed settings window could not reopen")
             window.close()
+            // An application AX element has no window minimization/geometry:
+            // restoration must fail without modifying any real app window.
+            let unrestorable = ManagedWindow(id: CGWindowID.max,
+                element: AXUIElementCreateApplication(getpid()), pid: getpid(),
+                appName: "Quit check", title: "", originalFrame: .zero, originallyMinimized: false)
+            check(!store.accessibility.restore(unrestorable, timeout: 0.01), "quit failure fixture unexpectedly restored")
+            store.groups.append(Ventanica(windows: [unrestorable], name: "Quit check"))
+            store.prepareToQuit()
+            check(store.groups.isEmpty && store.recoveryWindows.isEmpty,
+                  "an unrestorable window prevented quit cleanup")
+            check(!store.canActivateFromFrame, "quitting left window activation enabled")
+            store.prepareToQuit()
             defaults.removePersistentDomain(forName: domain)
-            let result = failures.isEmpty ? "PASS: native settings window, appearance, rules, live editing, colors, groups, apps, exclusions, workspace editing/order, persistence and reopen" : "FAIL: " + failures.joined(separator: "; ")
+            let result = failures.isEmpty ? "PASS: native settings, live editing, persistence, reopen and unconditional quit with an unrestorable window" : "FAIL: " + failures.joined(separator: "; ")
             try? result.write(toFile: resultPath, atomically: true, encoding: .utf8)
             app.terminate(nil)
         }
