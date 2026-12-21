@@ -68,6 +68,8 @@ La vía opcional de avisos y geometría de WindowServer se ha contrastado con el
 
 ## Validación
 
+`./script/test_settings.sh` abre una app de pruebas con preferencias propias para comprobar la ventana de ajustes AppKit: edición y persistencia de reglas, colores, grupos, apps excluidas, nombres y palabras clave de espacios, orden, selección y reapertura. Genera capturas en `build/tests/settings-*.png`. No modifica los ajustes de Grupico.
+
 `./script/test.sh` comprueba conversión de coordenadas en varios monitores (incluidos monitores encima y a la izquierda), separación entre la cabecera y las apps, movimiento y anchura de la cabecera, límites de pantalla y distinción entre arrastrar/redimensionar.
 
 También comprueba dónde colocar la cabecera cuando una ventana ajena se interpone, cuando varias ventanas del grupo están al frente y cuando otra app tiene el primer plano. Comprueba el orden de superposición al cambiar de pestaña, reseleccionarla, añadir ventanas y separarlas: la seleccionada queda al frente y la anterior al fondo del grupo, conservando todas las ventanas.
@@ -84,7 +86,11 @@ Las comprobaciones de espacios de trabajo cubren la persistencia de nombres, ord
 
 `./script/build_and_run.sh --verify` compila, abre el bundle y comprueba que el proceso sigue activo. `--build` solo compila; `--debug` abre LLDB; `--logs` y `--telemetry` muestran el registro del proceso.
 
+`./script/test_window_panel.sh --space-visibility-only` comprueba que una cabecera se oculta al desaparecer su ventana de referencia, no reaparece al activar Grupico y se recupera al volver a mostrar la ventana. Simula la ausencia en otro escritorio ocultando una ventana propia; no cambia el escritorio del usuario.
+
 La interacción entre procesos requiere la prueba manual con Accesibilidad activada:
+
+- Con tres escritorios y grupos en el primero y el segundo, abrir y cerrar Ajustes en el primero. Reabrirlos desde el segundo y el tercero, también dejándolos abiertos entre cambios: deben aparecer en el escritorio actual sin cambiar de escritorio ni arrastrar cabeceras de otros grupos. Volver a cada grupo y comprobar que conserva su cabecera y que permite cambiar de pestaña.
 
 Las comprobaciones automatizadas no miden la fluidez visual de todas las apps. Estos casos requieren una comprobación manual con las apps concretas y Accesibilidad activada:
 
@@ -109,4 +115,4 @@ Las comprobaciones automatizadas no miden la fluidez visual de todas las apps. E
 - Minimizar/restaurar la cabecera y salir normalmente de Grupico.
 - Repetir con otro monitor, una ventana con tamaño mínimo grande y un diálogo abierto.
 
-El código se divide en modelos, estado compartido, servicios de Accesibilidad/gesto y vistas SwiftUI. `VentanicaWindowController` concentra las operaciones de AppKit sobre la cabecera.
+El código se divide en modelos, estado compartido, servicios de Accesibilidad/gesto y vistas. Los ajustes utilizan una ventana y controles de AppKit, con navegación mediante una barra de herramientas nativa; la pantalla de acceso y el menú de la barra siguen en SwiftUI. `VentanicaWindowController` concentra las operaciones de AppKit sobre la cabecera.

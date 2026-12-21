@@ -37,6 +37,9 @@ class VentanicaPanel: NSPanel {
     private var needsEntrance = true
     private weak var headerDragView: HeaderDragView?
     private var suppressMouseActivation = false
+    private var referenceWindowID: CGWindowID?
+    private var spaceObserver: NSObjectProtocol?
+    private var activationObservers: [NSObjectProtocol] = []
     private(set) weak var inlineEditor: TabNameEditor?
 
     override var canBecomeKey: Bool { inlineEditor != nil }
@@ -95,6 +98,18 @@ class VentanicaPanel: NSPanel {
             standardWindowButton(button)?.isHidden = true
         }
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
+        // Transient panels can follow app activation across Spaces. Their
+        // visibility must instead follow the foreign window they decorate.
+        if spaceObserver == nil {
+            spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.reconcileSpaceVisibility() } }
+            for name in [NSApplication.willBecomeActiveNotification, NSApplication.didBecomeActiveNotification] {
+                activationObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main
+                ) { [weak self] _ in MainActor.assumeIsolated { self?.reconcileSpaceVisibility() } })
+            }
+        }
     }
 
     func configureHeaderDragging(_ canDrag: @escaping (CGPoint) -> Bool) {
@@ -118,7 +133,23 @@ class VentanicaPanel: NSPanel {
     }
 
     func showHeader(behind memberID: CGWindowID) {
+        referenceWindowID = memberID
+        reconcileSpaceVisibility()
+    }
+
+    func reconcileSpaceVisibility() {
         guard !isClosing, !groupMinimized else { return }
+        guard let memberID = referenceWindowID,
+              let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, memberID) as? [[String: Any]],
+              entries.contains(where: {
+                  $0[kCGWindowNumber as String] as? CGWindowID == memberID
+                      && $0[kCGWindowIsOnscreen as String] as? Bool == true
+              }) else {
+            inlineEditor?.finish(commit: true)
+            ignoresMouseEvents = true
+            orderOut(nil)
+            return
+        }
         ignoresMouseEvents = false
         order(.below, relativeTo: Int(memberID))
         if needsEntrance, let foreground {
@@ -140,6 +171,10 @@ class VentanicaPanel: NSPanel {
         isClosing = true
         activationRequested = nil
         interactionBegan = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
+        for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }
+        activationObservers.removeAll()
         super.close()
     }
 

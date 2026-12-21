@@ -25,13 +25,16 @@ struct GrupicoApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) { }
+            CommandGroup(replacing: .appSettings) {
+                Button("Ajustes…") { delegate.showSettings() }
+                    .keyboardShortcut(",")
+            }
             CommandMenu("Grupico") {
                 Button("Separar todos los grupos") { store.dissolveAll() }.disabled(store.groups.isEmpty)
             }
         }
-        Settings { GrupicoSettings(store: store) }
         MenuBarExtra("Grupico", systemImage: "rectangle.on.rectangle") {
-            StatusMenu(store: store)
+            StatusMenu(store: store, showSettings: delegate.showSettings)
         }
     }
 }
@@ -40,6 +43,9 @@ struct GrupicoApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let store = WorkspaceStore()
     let needsAccessAtLaunch = !AXIsProcessTrusted()
+    private lazy var settingsController = GrupicoSettingsWindowController(store: store)
+
+    func showSettings() { settingsController.present() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -63,8 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct StatusMenu: View {
-    @Environment(\.openSettings) private var openSettings
     let store: WorkspaceStore
+    let showSettings: () -> Void
     @Environment(\.openWindow) private var openWindow
     var body: some View {
         if !store.hasAccess {
@@ -82,7 +88,7 @@ private struct StatusMenu: View {
         Button("Separar todas") { store.dissolveAll() }.disabled(store.groups.isEmpty)
         Divider()
         LoginItemToggle(loginItem: store.loginItem)
-        Button("Ajustes…") { NSApp.activate(ignoringOtherApps: true); openSettings() }
+        Button("Ajustes…", action: showSettings)
             .keyboardShortcut(",")
         Button("Salir de Grupico") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }

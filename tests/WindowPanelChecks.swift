@@ -46,7 +46,24 @@ enum WindowPanelChecks {
                 app.terminate(nil)
                 return
             }
+            // The full panel checks also use a real compositor reference.
+            // Let AppKit publish the fixture before testing header ordering.
+            let fixtureDeadline = Date().addingTimeInterval(1)
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(member.windowNumber)) as? [[String: Any]]
+                if info?.first?[kCGWindowIsOnscreen as String] as? Bool == true { break }
+            } while Date() < fixtureDeadline
             panel.installContent(Color.clear)
+            if CommandLine.arguments.contains("--space-visibility-only") {
+                let failures = checkSpaceVisibility(member: member, panel: panel)
+                panel.close()
+                member.close()
+                let result = failures.isEmpty ? "PASS: header follows reference visibility across app activation, Space changes, repeated ordering and missing windows" : "FAIL: " + failures.joined(separator: "; ")
+                try? result.write(toFile: output, atomically: true, encoding: .utf8)
+                app.terminate(nil)
+                return
+            }
             var failures: [String] = []
             if !(panel.contentView is HeaderContentView) || panel.ignoresMouseEvents {
                 failures.append("header has no native painted mouse surface")
@@ -169,6 +186,50 @@ enum WindowPanelChecks {
             app.terminate(nil)
         }
         app.run()
+    }
+
+    @MainActor private static func checkSpaceVisibility(member: NSWindow, panel: VentanicaPanel) -> [String] {
+        var failures: [String] = []
+        let memberID = CGWindowID(member.windowNumber)
+        // AppKit batches ordering requests; wait for compositor metadata rather
+        // than assuming orderFront/orderOut have reached WindowServer already.
+        func waitForReference(visible: Bool) {
+            let deadline = Date().addingTimeInterval(1)
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, memberID) as? [[String: Any]]
+                if (info?.first?[kCGWindowIsOnscreen as String] as? Bool == true) == visible { return }
+            } while Date() < deadline
+            failures.append("reference window did not reach expected compositor visibility")
+        }
+        waitForReference(visible: true)
+        panel.showHeader(behind: memberID)
+        if !panel.isVisible { failures.append("visible member has no header") }
+        // Ordered-out references model members outside the active Space without
+        // changing the user's desktop or requiring Accessibility permission.
+        member.orderOut(nil)
+        waitForReference(visible: false)
+        NotificationCenter.default.post(name: NSApplication.willBecomeActiveNotification, object: NSApp)
+        if panel.isVisible || !panel.ignoresMouseEvents {
+            failures.append("app activation left a header visible without its member")
+        }
+        panel.showHeader(behind: memberID)
+        if panel.isVisible { failures.append("repeated ordering detached the header from its hidden member") }
+        member.orderFront(nil)
+        waitForReference(visible: true)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        if !panel.isVisible || panel.ignoresMouseEvents {
+            failures.append("returning to the member's Space did not restore its header")
+        }
+        panel.showHeader(behind: CGWindowID.max)
+        if panel.isVisible { failures.append("a missing reference window left an orphan header") }
+        panel.showHeader(behind: memberID)
+        panel.groupMinimized = true
+        // Space and activation events must never undo group minimization.
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        if !panel.ignoresMouseEvents { failures.append("Space change restored a minimized header") }
+        return failures
     }
 
     @MainActor private static func checkInlineRename(in panel: VentanicaPanel) -> [String] {

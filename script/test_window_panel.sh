@@ -3,8 +3,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCOPE="${1:-all}"
 case "$SCOPE" in
-  all|--display-loop-only|--inline-rename-only) ;;
-  *) echo "Usage: $0 [--display-loop-only|--inline-rename-only]" >&2; exit 2 ;;
+  all|--display-loop-only|--inline-rename-only|--space-visibility-only) ;;
+  *) echo "Usage: $0 [--display-loop-only|--inline-rename-only|--space-visibility-only]" >&2; exit 2 ;;
 esac
 BUNDLE="$ROOT_DIR/build/tests/WindowPanelChecks.app"
 RESULT="$ROOT_DIR/build/tests/panel-result.txt"
