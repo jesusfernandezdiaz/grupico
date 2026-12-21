@@ -221,6 +221,23 @@ enum WindowPanelChecks {
         if !panel.isVisible || panel.ignoresMouseEvents {
             failures.append("returning to the member's Space did not restore its header")
         }
+        // The Space event can arrive before the destination is onscreen. No
+        // focus event or 750 ms health poll should be needed to recover.
+        member.orderOut(nil)
+        waitForReference(visible: false)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        if panel.isVisible { failures.append("transition left a header on a desktop without its member") }
+        let appearance = Timer(timeInterval: 0.08, repeats: false) { _ in
+            MainActor.assumeIsolated { member.orderFront(nil) }
+        }
+        RunLoop.main.add(appearance, forMode: .common)
+        let transitionDeadline = Date().addingTimeInterval(0.5)
+        while !panel.isVisible && Date() < transitionDeadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        if !panel.isVisible || panel.ignoresMouseEvents {
+            failures.append("delayed compositor visibility waited for the health poll to restore the header")
+        }
         panel.showHeader(behind: CGWindowID.max)
         if panel.isVisible { failures.append("a missing reference window left an orphan header") }
         panel.showHeader(behind: memberID)

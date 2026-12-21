@@ -39,6 +39,7 @@ class VentanicaPanel: NSPanel {
     private var suppressMouseActivation = false
     private var referenceWindowID: CGWindowID?
     private var spaceObserver: NSObjectProtocol?
+    private var spaceReconciliationTimer: Timer?
     private var activationObservers: [NSObjectProtocol] = []
     private(set) weak var inlineEditor: TabNameEditor?
 
@@ -103,7 +104,7 @@ class VentanicaPanel: NSPanel {
         if spaceObserver == nil {
             spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.reconcileSpaceVisibility() } }
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.reconcileSpaceTransition() } }
             for name in [NSApplication.willBecomeActiveNotification, NSApplication.didBecomeActiveNotification] {
                 activationObservers.append(NotificationCenter.default.addObserver(
                     forName: name, object: nil, queue: .main
@@ -121,6 +122,8 @@ class VentanicaPanel: NSPanel {
     var groupMinimized = false {
         didSet {
             guard groupMinimized, !oldValue else { return }
+            spaceReconciliationTimer?.invalidate()
+            spaceReconciliationTimer = nil
             inlineEditor?.finish(commit: false)
             needsEntrance = true
             ignoresMouseEvents = true
@@ -137,7 +140,32 @@ class VentanicaPanel: NSPanel {
         reconcileSpaceVisibility()
     }
 
-    func reconcileSpaceVisibility() {
+    private func reconcileSpaceTransition() {
+        spaceReconciliationTimer?.invalidate()
+        spaceReconciliationTimer = nil
+        reconcileSpaceVisibility()
+        guard !isClosing, !groupMinimized else { return }
+        // The Space notification can precede WindowServer's onscreen metadata.
+        // Retry at frame cadence during the transition, rather than waiting for
+        // the 750 ms health poll (which only repairs the focused group's order).
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.spaceReconciliationTimer === timer,
+                      !self.isClosing, !self.groupMinimized else { timer.invalidate(); return }
+                self.reconcileSpaceVisibility(reordering: false)
+                if clock.now >= deadline {
+                    timer.invalidate()
+                    self.spaceReconciliationTimer = nil
+                }
+            }
+        }
+        spaceReconciliationTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func reconcileSpaceVisibility(reordering: Bool = true) {
         guard !isClosing, !groupMinimized else { return }
         guard let memberID = referenceWindowID,
               let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, memberID) as? [[String: Any]],
@@ -147,11 +175,13 @@ class VentanicaPanel: NSPanel {
               }) else {
             inlineEditor?.finish(commit: true)
             ignoresMouseEvents = true
-            orderOut(nil)
+            if isVisible { orderOut(nil) }
             return
         }
         ignoresMouseEvents = false
-        order(.below, relativeTo: Int(memberID))
+        if reordering || !isVisible || !isOnActiveSpace {
+            order(.below, relativeTo: Int(memberID))
+        }
         if needsEntrance, let foreground {
             needsEntrance = false
             TabSlide.run(foreground, entering: true)
@@ -171,6 +201,8 @@ class VentanicaPanel: NSPanel {
         isClosing = true
         activationRequested = nil
         interactionBegan = nil
+        spaceReconciliationTimer?.invalidate()
+        spaceReconciliationTimer = nil
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
         spaceObserver = nil
         for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }

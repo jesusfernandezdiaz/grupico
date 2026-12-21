@@ -92,7 +92,7 @@ Las comprobaciones de espacios de trabajo cubren la persistencia de nombres, ord
 
 `./script/build_and_run.sh --verify` compila, abre el bundle y comprueba que el proceso sigue activo. `--build` solo compila; `--debug` abre LLDB; `--logs` y `--telemetry` muestran el registro del proceso.
 
-`./script/test_window_panel.sh --space-visibility-only` comprueba que una cabecera se oculta al desaparecer su ventana de referencia, no reaparece al activar Grupico y se recupera al volver a mostrar la ventana. Simula la ausencia en otro escritorio ocultando una ventana propia; no cambia el escritorio del usuario.
+`./script/test_window_panel.sh --space-visibility-only` comprueba que una cabecera se oculta al desaparecer su ventana de referencia, no reaparece al activar Grupico y se recupera al volver a mostrar la ventana. También simula que el aviso de cambio de escritorio llega antes de que su ventana esté visible: la cabecera debe recuperarse sin otro aviso de foco ni esperar a la revisión de 0,75 segundos. Simula la ausencia en otro escritorio ocultando una ventana propia; no cambia el escritorio del usuario.
 
 La interacción entre procesos requiere la prueba manual con Accesibilidad activada:
 
