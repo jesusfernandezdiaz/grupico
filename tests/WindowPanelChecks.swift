@@ -61,7 +61,7 @@ enum WindowPanelChecks {
                 let failures = checkSpaceVisibility(member: member, panel: panel)
                 panel.close()
                 member.close()
-                let result = failures.isEmpty ? "PASS: header desktop membership, \(desktopAssignmentCheck), visibility across activation, Space changes, repeated ordering and missing windows" : "FAIL: " + failures.joined(separator: "; ")
+                let result = failures.isEmpty ? "PASS: native Mission Control exclusion (unmanaged and fading), header desktop membership, \(desktopAssignmentCheck), visibility across activation, Space changes, repeated ordering and missing windows" : "FAIL: " + failures.joined(separator: "; ")
                 try? result.write(toFile: output, atomically: true, encoding: .utf8)
                 app.terminate(nil)
                 return
@@ -208,8 +208,22 @@ enum WindowPanelChecks {
         waitForReference(visible: true)
         panel.showHeader(behind: memberID)
         if !panel.isVisible { failures.append("visible member has no header") }
+        func checkMissionControlExclusion() {
+            guard panel.collectionBehavior.contains(.transient), !panel.collectionBehavior.contains(.managed) else {
+                failures.append("header is eligible for an independent Mission Control tile")
+                return
+            }
+            let deadline = Date().addingTimeInterval(0.5)
+            while hasMissionControlExclusion(panel) != true && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            if hasMissionControlExclusion(panel) != true {
+                failures.append("header lost its native Mission Control exclusion")
+            }
+        }
+        checkMissionControlExclusion()
         if let spaces = WindowSpaces.shared, spaces.canAssignHeaders, let desktop = spaces.desktop(memberID) {
-            if spaces.desktop(CGWindowID(panel.windowNumber)) != desktop || !panel.collectionBehavior.contains(.managed) {
+            if spaces.desktop(CGWindowID(panel.windowNumber)) != desktop {
                 failures.append("header did not join the reference window's desktop")
             }
             if spaces.isOrderedIn(memberID) != true { failures.append("visible reference is not reported as ordered in") }
@@ -224,18 +238,21 @@ enum WindowPanelChecks {
                 desktopAssignmentCheck = "real sibling desktop assignment and restoration"
                 waitForReference(visible: false)
                 panel.reconcileSpaceVisibility()
+                checkMissionControlExclusion()
                 if spaces.desktop(CGWindowID(panel.windowNumber)) != other
                     || !panel.isVisible || !panel.ignoresMouseEvents {
                     failures.append("off-desktop header was hidden or detached from its reference")
                 }
                 NotificationCenter.default.post(name: NSApplication.willBecomeActiveNotification, object: NSApp)
                 NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+                checkMissionControlExclusion()
                 if spaces.desktop(CGWindowID(panel.windowNumber)) != other || !panel.isVisible {
                     failures.append("activation or Space notification removed the parked header")
                 }
                 if !spaces.assignHeader(member, to: home) { failures.append("could not restore the owned fixture's desktop") }
                 waitForReference(visible: true)
                 panel.reconcileSpaceVisibility()
+                checkMissionControlExclusion()
                 if spaces.desktop(CGWindowID(panel.windowNumber)) != home || panel.ignoresMouseEvents {
                     failures.append("header did not follow its reference back to the original desktop")
                 }
@@ -249,6 +266,7 @@ enum WindowPanelChecks {
             failures.append("app activation left a header visible without its member")
         }
         panel.showHeader(behind: memberID)
+        checkMissionControlExclusion()
         if panel.isVisible { failures.append("repeated ordering detached the header from its hidden member") }
         member.orderFront(nil)
         waitForReference(visible: true)
@@ -282,6 +300,22 @@ enum WindowPanelChecks {
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         if !panel.ignoresMouseEvents { failures.append("Space change restored a minimized header") }
         return failures
+    }
+
+    @MainActor private static func hasMissionControlExclusion(_ window: NSWindow) -> Bool? {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL) else { return nil }
+        defer { dlclose(handle) }
+        typealias Connection = @convention(c) () -> Int32
+        typealias Tags = @convention(c) (Int32, UInt32, UnsafeMutablePointer<UInt64>, Int32) -> Int32
+        guard let connection = dlsym(handle, "SLSMainConnectionID"),
+              let symbol = dlsym(handle, "SLSGetWindowTags") else { return nil }
+        let cid = unsafeBitCast(connection, to: Connection.self)()
+        let read = unsafeBitCast(symbol, to: Tags.self)
+        var tags: [UInt64] = [0, 0]
+        guard tags.withUnsafeMutableBufferPointer({ read(cid, UInt32(window.windowNumber), $0.baseAddress!, 0x40) }) == 0 else { return nil }
+        // A fade bit on its own does not exclude a managed/document window.
+        // Both must match the native .transient policy published by AppKit.
+        return tags[0] & 1 == 0 && tags[0] & (1 << 1) != 0
     }
 
     @MainActor private static func siblingDesktop(of home: UInt64) -> UInt64? {

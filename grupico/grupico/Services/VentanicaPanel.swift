@@ -98,11 +98,9 @@ class VentanicaPanel: NSPanel {
         for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(button)?.isHidden = true
         }
-        collectionBehavior = WindowSpaces.shared?.canAssignHeaders == true
-            ? [.managed, .ignoresCycle, .fullScreenNone]
-            : [.transient, .ignoresCycle, .fullScreenNone]
-        // A managed header belongs to the reference window's desktop, allowing
-        // WindowServer to carry both through the native Space animation.
+        // Let AppKit exclude the header from Mission Control. Desktop membership
+        // is assigned separately; .managed would make this an independent tile.
+        collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
         if spaceObserver == nil {
             spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
@@ -178,13 +176,7 @@ class VentanicaPanel: NSPanel {
         let spaces = WindowSpaces.shared
         var attached = false
         if let spaces, spaces.canAssignHeaders, let desktop = spaces.desktop(memberID) {
-            let behavior: NSWindow.CollectionBehavior = [.managed, .ignoresCycle, .fullScreenNone]
-            if collectionBehavior != behavior { collectionBehavior = behavior }
             attached = spaces.assignHeader(self, to: desktop)
-        }
-        if !attached {
-            let fallback: NSWindow.CollectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
-            if collectionBehavior != fallback { collectionBehavior = fallback }
         }
         let onscreen = reference[kCGWindowIsOnscreen as String] as? Bool == true
         if !onscreen {
