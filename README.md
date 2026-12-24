@@ -22,6 +22,12 @@ En el primer arranque, pulsa **Activar Accesibilidad** y habilita Grupico en **A
 
 Al maximizar o redimensionar una ventana, el grupo reserva 28 puntos de cabecera sin separación dentro del área útil de su monitor, respetando la barra de menús y el Dock. Si hace falta, reduce también la altura de las ventanas para que el conjunto quepa por arriba y por abajo. Durante el gesto se sigue la ventana activa; la corrección de esa ventana se aplica cuando termina el movimiento o la animación. Las otras ventanas adoptan el mismo marco ajustado.
 
+Las pestañas reflejan el badge que muestra su app en el Dock, después del título y el nombre del espacio, antes del botón de cerrar. Los números de un solo dígito se muestran en un círculo; los demás valores, en una píldora. También aparece con los iconos ocultos. Todas las ventanas de la misma app muestran el mismo badge, también en grupos distintos: es un aviso de la app, no un contador propio de cada ventana. Se actualiza con la comprobación de estado de 0,75 segundos, fuera del hilo de interfaz y sin añadir otro temporizador; durante gestos se pospone la lectura. Al desaparecer el badge, desaparece de las pestañas. El texto completo está disponible al dejar el ratón encima.
+
+En **Ajustes → Apariencia → Mostrar badge en las pestañas** puedes ocultarlos o volver a mostrarlos. La opción está activada por defecto, se aplica a todos los grupos al cambiarla y se conserva al reiniciar.
+
+La lectura usa el permiso de Accesibilidad existente y los atributos `AXURL` y `AXStatusLabel` del Dock. Se identifica cada app por su ruta, sin comparar nombres. `AXStatusLabel` es un detalle de implementación del Dock, no una API pública documentada de notificaciones entre apps: si el Dock no expone el dato, no se puede leer o no existe un elemento para esa app, no se muestra badge. No se solicitan permisos de notificaciones ni se leen mensajes.
+
 Pulsa **⌘1** a **⌘9** para seleccionar una pestaña del grupo activo de izquierda a derecha. Estos atajos tienen prioridad sobre los de la app solo si existe la pestaña correspondiente. También funcionan con el teclado numérico.
 
 En **Ajustes → Espacios de trabajo**, crea espacios con un nombre y sus palabras clave usando **+**. Al poner al frente una pestaña de un espacio, los demás grupos muestran su primera pestaña coincidente. Funciona al seleccionar una pestaña con el ratón, con los atajos de Grupico o al activar su ventana desde la propia app, el Dock o el menú Ventana. No hay un modo que activar: sin espacios definidos, la app funciona como antes. Los espacios existentes se conservan y funcionan automáticamente.
@@ -84,7 +90,7 @@ Las pruebas de sincronización comprueban que mover no produce escrituras de tam
 
 Las comprobaciones de la tira de pestañas cubren anchuras variables, huecos sin solapamiento, cambios de posición al cruzar las pestañas vecinas y estabilidad del hueco con el ratón quieto.
 
-`./script/test_tab_name_editing.sh` comprueba el doble clic sobre una pestaña real, la entrega de clics al campo, la conservación del borrador al actualizar el título o los controles de la pestaña, el guardado del nombre y la recuperación del título actual al guardar un nombre vacío. Utiliza ventanas de prueba propias, sin controlar otras apps.
+`./script/test_tab_name_editing.sh` comprueba el doble clic sobre una pestaña real, la entrega de clics al campo, la conservación del borrador al actualizar el título, el badge o los controles de la pestaña, el guardado del nombre y la recuperación del título actual al guardar un nombre vacío. Comprueba también la propagación y retirada del badge entre grupos y su espacio con iconos ocultos; guarda capturas `build/tests/tab-badge-*.png`. Utiliza ventanas de prueba propias, sin controlar otras apps.
 
 Las comprobaciones de espacios de trabajo cubren la conservación de la elección frente al foco automático al entrar en un escritorio, los avisos tardíos y la prioridad de las nuevas acciones del usuario, además de la persistencia de nombres, orden y palabras clave, las búsquedas sin distinguir mayúsculas, las palabras vacías, la primera coincidencia según el orden de pestañas y los títulos personalizados o aplicados por reglas.
 

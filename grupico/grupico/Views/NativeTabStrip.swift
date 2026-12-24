@@ -4,6 +4,7 @@ import SwiftUI
 struct NativeTabStrip: NSViewRepresentable {
     @AppStorage("showTabCloseButton") private var showCloseButton = true
     @AppStorage("showTabIcon") private var showTabIcon = true
+    @AppStorage("showTabBadge") private var showTabBadge = true
     let group: Ventanica
     let windows: [ManagedWindow]
     let selectedID: CGWindowID
@@ -17,7 +18,8 @@ struct NativeTabStrip: NSViewRepresentable {
 
     func updateNSView(_ view: NativeTabStripView, context: Context) {
         view.configure(windows: windows, selectedID: selectedID, tint: tint,
-                       controls: TabControls(icon: showTabIcon, closeButton: showCloseButton), workspaces: workspaces)
+                       controls: TabControls(icon: showTabIcon, closeButton: showCloseButton, badge: showTabBadge),
+                       workspaces: workspaces)
     }
 }
 
@@ -281,7 +283,7 @@ final class NativeTabCell: NSView {
         let text = (member.tabName + (workspaceName.map { "    \($0)" } ?? "")) as NSString
         let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         let width = text.size(withAttributes: [.font: font]).width
-        return TabStripLayout.tabWidth(textWidth: width, controls: controls)
+        return TabStripLayout.tabWidth(textWidth: width, controls: controls, badge: member.dockBadge)
     }
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -316,6 +318,7 @@ final class NativeTabCell: NSView {
         let workspaceName = strip.workspaceName(for: member)
         let changed = self.member.title != member.title || self.member.customName != member.customName
             || self.member.automaticRule != member.automaticRule
+            || self.member.dockBadge != member.dockBadge
             || self.selected != selected || self.tint != tint || renderedGroupID != strip.group.id
             || controls != strip.controls
             || self.workspaceName != workspaceName
@@ -351,9 +354,11 @@ final class NativeTabCell: NSView {
         super.layout()
         hosting.setFrameSize(bounds.size)
         guard let nameEditor else { return }
-        let hasIcon = controls.icon && member.icon != nil && bounds.width >= 88
+        let badgeInset = TabStripLayout.badgeInset(for: controls.badge ? member.dockBadge : nil, tabWidth: bounds.width)
+        let hasIcon = controls.icon && member.icon != nil && bounds.width - badgeInset >= 88
         let leading = TabStripLayout.leadingInset + (hasIcon ? TabStripLayout.iconSize + TabStripLayout.iconSpacing : 0)
         let trailing = TabStripLayout.trailingInset
+            + badgeInset
             + (TabStripLayout.showsCloseButton(width: bounds.width, controls: controls)
                 ? TabStripLayout.closeSize + TabStripLayout.closeSpacing : 0)
         nameEditor.frame = CGRect(x: leading, y: (bounds.height - 18) / 2,

@@ -32,6 +32,8 @@ struct VentanicaTabView: View {
         TabAppearance(selected: selected, tint: tint, colorScheme: colorScheme)
     }
 
+    private var dockBadge: String? { controls.badge ? member.dockBadge : nil }
+
     var body: some View {
         GeometryReader { geometry in
             content(width: geometry.size.width)
@@ -41,6 +43,7 @@ struct VentanicaTabView: View {
         .help(workspaceName.map { "\(member.label)\nEspacio de trabajo: \($0)" } ?? member.label)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(workspaceName.map { "\(member.tabName), espacio de trabajo: \($0)" } ?? member.tabName)
+        .accessibilityValue(dockBadge.map { "Badge del Dock: \($0)" } ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityAction { store.selectTab(member, in: group) }
         .accessibilityAction(named: "Renombrar…", onRename)
@@ -48,13 +51,16 @@ struct VentanicaTabView: View {
     }
 
     private func content(width: CGFloat) -> some View {
-        let icon = controls.icon && (!isEditing || width >= 88) ? member.icon : nil
-        return HStack(spacing: TabStripLayout.closeSpacing) {
+        let contentWidth = width - TabStripLayout.badgeInset(for: dockBadge, tabWidth: width)
+        let showIcon = controls.icon && (!isEditing || contentWidth >= 88)
+            && (dockBadge == nil || contentWidth >= TabStripLayout.minimumWidth)
+        let icon = showIcon ? member.icon : nil
+        return HStack(spacing: 0) {
             HStack(spacing: TabStripLayout.iconSpacing) {
                 if let icon {
                     Image(nsImage: icon).resizable().frame(width: TabStripLayout.iconSize, height: TabStripLayout.iconSize)
                 }
-                if icon == nil || width >= TabStripLayout.minimumWidth + TabStripLayout.iconSpacing + 12 {
+                if icon == nil || contentWidth >= TabStripLayout.minimumWidth + TabStripLayout.iconSpacing + 12 {
                     titleText
                         .opacity(isEditing ? 0 : 1)
                         .accessibilityHidden(isEditing)
@@ -66,6 +72,20 @@ struct VentanicaTabView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, TabStripLayout.leadingInset).padding(.vertical, 5)
+            if let badge = dockBadge {
+                Text(badge)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 3)
+                    .frame(width: TabStripLayout.badgeWidth(for: badge, tabWidth: width), height: TabStripLayout.badgeHeight)
+                    .background(.red, in: Capsule())
+                    .padding(.leading, TabStripLayout.badgeSpacing(tabWidth: width))
+                    .help("Badge del Dock de \(member.appName): \(badge)")
+                    .accessibilityHidden(true)
+            }
             if TabStripLayout.showsCloseButton(width: width, controls: controls) {
                 let action = closesWindow ? "Cerrar \(member.tabName)" : "Sacar \(member.tabName) del grupo"
                 Button {
@@ -81,6 +101,7 @@ struct VentanicaTabView: View {
                         .frame(width: TabStripLayout.closeSize, height: TabStripLayout.closeSize).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.leading, TabStripLayout.closeSpacing)
                 .foregroundStyle(appearance.contrastingForeground ?? Color(nsColor: .secondaryLabelColor))
                 .help(action)
                 .accessibilityLabel(action)

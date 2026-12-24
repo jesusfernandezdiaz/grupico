@@ -8,6 +8,7 @@ final class WorkspaceStore {
     var groups: [Ventanica] = []
     var hasAccess = false
     private let shortcuts = TabShortcutMonitor()
+    private let dockBadges = DockBadgeService()
     @ObservationIgnored private var workspaceSelectionRevision = 0
     @ObservationIgnored private var synchronizingWorkspaceRevision: Int?
     @ObservationIgnored private var lastWorkspaceActivation: WorkspaceSelection?
@@ -352,6 +353,7 @@ final class WorkspaceStore {
     func prepareToQuit() {
         guard !isPreparingToQuit else { return }
         isPreparingToQuit = true
+        dockBadges.stop()
         groupingRevision += 1
         cancelWorkspaceSynchronization()
         creationMonitor.stop()
@@ -518,6 +520,8 @@ final class WorkspaceStore {
                 startWindowInteractionMonitor()
             }
             else {
+                dockBadges.stop()
+                applyDockBadges([:])
                 closureTracker = WindowClosureTracker<CGWindowID>()
                 dragMonitor?.stop()
                 stopWindowInteractionMonitor()
@@ -528,6 +532,10 @@ final class WorkspaceStore {
         // Keep synchronous health queries out of drag/resize tracking entirely.
         guard NSEvent.pressedMouseButtons == 0 else { return }
         let members = groups.flatMap(\.windows)
+        dockBadges.refresh(windows: members) { [weak self] badges in
+            guard let self, self.hasAccess, !self.isPreparingToQuit else { return }
+            self.applyDockBadges(badges)
+        }
         let missing = accessibility.missingWindows(members)
         // Some apps don't deliver a usable destruction event. Recheck only
         // missing members, without increasing the polling rate at idle.
@@ -541,6 +549,17 @@ final class WorkspaceStore {
     }
 
     @ObservationIgnored private var pendingClosureChecks = Set<pid_t>()
+
+    func applyDockBadges(_ badges: [pid_t: String]) {
+        for group in groups {
+            for index in group.windows.indices {
+                let badge = badges[group.windows[index].pid]
+                if group.windows[index].dockBadge != badge {
+                    group.windows[index].dockBadge = badge
+                }
+            }
+        }
+    }
 
     // Coalesce main/focused-window events across groups belonging to the same app.
     func checkClosedWindows(in pid: pid_t) {

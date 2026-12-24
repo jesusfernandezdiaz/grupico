@@ -14,6 +14,7 @@ struct ManagedWindow: Identifiable {
     var effectiveTabColor: NSColor? { tabColor ?? automaticRule?.color?.nsColor }
     var customName: String? = nil
     var tabColor: NSColor? = nil
+    var dockBadge: String? = nil
 
     var icon: NSImage? { NSRunningApplication(processIdentifier: pid)?.icon }
     var tabName: String { customName ?? automaticRule?.name ?? defaultTabName }

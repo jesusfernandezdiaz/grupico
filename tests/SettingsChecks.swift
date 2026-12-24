@@ -71,6 +71,18 @@ struct SettingsChecks {
             tabs.selectedTabViewItemIndex = 1
             await settle()
             let appearance = tabs.tabViewItems[1].viewController!.view
+            check(button(appearance, "Mostrar badge en las pestañas").state == .on, "badges must be enabled by default")
+            button(appearance, "Mostrar badge en las pestañas").performClick(nil)
+            check(defaults.object(forKey: "showTabBadge") as? Bool == false, "badge preference not persisted")
+            let restoredSettings = GrupicoSettingsWindowController(store: store)
+            let restoredTabs = restoredSettings.window!.contentViewController as! NSTabViewController
+            restoredTabs.selectedTabViewItemIndex = 1
+            let restoredAppearance = restoredTabs.tabViewItems[1].viewController!.view
+            check(button(restoredAppearance, "Mostrar badge en las pestañas").state == .off,
+                  "new settings controller did not restore disabled badges")
+            restoredSettings.window?.close()
+            button(appearance, "Mostrar badge en las pestañas").performClick(nil)
+            check(defaults.object(forKey: "showTabBadge") as? Bool == true, "badges could not be reenabled")
             button(appearance, "Mostrar icono en la pestaña").performClick(nil)
             check(defaults.object(forKey: "showTabIcon") as? Bool == false, "appearance setting not persisted")
             button(appearance, "El botón cerrar cierra la ventana").performClick(nil)

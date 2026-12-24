@@ -3,6 +3,13 @@ import CoreGraphics
 nonisolated struct TabControls: Equatable {
     let icon: Bool
     let closeButton: Bool
+    let badge: Bool
+
+    init(icon: Bool, closeButton: Bool, badge: Bool = true) {
+        self.icon = icon
+        self.closeButton = closeButton
+        self.badge = badge
+    }
 }
 
 nonisolated enum TabStripLayout {
@@ -26,10 +33,25 @@ nonisolated enum TabStripLayout {
 
     static let iconSize: CGFloat = 18
     static let iconSpacing: CGFloat = 7
+    static let badgeHeight: CGFloat = 16
 
-    static func tabWidth(textWidth: CGFloat, controls: TabControls) -> CGFloat {
+    static func badgeWidth(for label: String, tabWidth: CGFloat = 280) -> CGFloat {
+        let digit = label.count == 1 ? label.first?.wholeNumberValue : nil
+        let circular = digit.map { (0...9).contains($0) } ?? false
+        let width: CGFloat = circular ? badgeHeight : 23
+        return min(width, max(badgeHeight, tabWidth - leadingInset - trailingInset))
+    }
+
+    static func badgeSpacing(tabWidth: CGFloat) -> CGFloat { tabWidth >= 88 ? 6 : 0 }
+
+    static func badgeInset(for label: String?, tabWidth: CGFloat = 280) -> CGFloat {
+        label.map { badgeWidth(for: $0, tabWidth: tabWidth) + badgeSpacing(tabWidth: tabWidth) } ?? 0
+    }
+
+    static func tabWidth(textWidth: CGFloat, controls: TabControls, badge: String? = nil) -> CGFloat {
         let iconWidth = controls.icon ? iconSize + iconSpacing : 0
-        return min(280, max(88, textWidth + 30 + iconWidth + (controls.closeButton ? closeSize + closeSpacing : 0)))
+        return min(280, max(88, textWidth + 30 + iconWidth + badgeInset(for: controls.badge ? badge : nil)
+                            + (controls.closeButton ? closeSize + closeSpacing : 0)))
     }
 
     // Ease into pointer tracking only during pickup, then follow it exactly.

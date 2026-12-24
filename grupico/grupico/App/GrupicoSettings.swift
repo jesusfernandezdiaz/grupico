@@ -95,6 +95,10 @@ private final class AppearanceSettingsController: SettingsPaneController {
         guard let self else { return }
         UserDefaults.standard.set(self.icon.state == .on, forKey: "showTabIcon")
     }
+    private lazy var badge: SettingsButton = SettingsButton("Mostrar badge en las pestañas", kind: .switch) { [weak self] in
+        guard let self else { return }
+        UserDefaults.standard.set(self.badge.state == .on, forKey: "showTabBadge")
+    }
     private lazy var close: SettingsButton = SettingsButton("Mostrar botón cerrar", kind: .switch) { [weak self] in
         guard let self else { return }
         UserDefaults.standard.set(self.close.state == .on, forKey: "showTabCloseButton")
@@ -114,6 +118,7 @@ private final class AppearanceSettingsController: SettingsPaneController {
         let actions = SettingsUI.stack([closesWindow, removesTab], spacing: 6)
         actions.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 0)
         let rows = [SettingsUI.formRow("Icono de la app:", controls: [icon]), SettingsUI.separator(),
+                    SettingsUI.formRow("Badge del Dock:", controls: [badge]), SettingsUI.separator(),
                     SettingsUI.formRow("Cierre de pestañas:", controls: [close, actions])]
         let stack = SettingsUI.stack(rows, spacing: 20)
         SettingsUI.install(stack, in: view, inset: 28)
@@ -127,6 +132,7 @@ private final class AppearanceSettingsController: SettingsPaneController {
     override func refresh() {
         let defaults = UserDefaults.standard
         icon.state = (defaults.object(forKey: "showTabIcon") as? Bool ?? true) ? .on : .off
+        badge.state = (defaults.object(forKey: "showTabBadge") as? Bool ?? true) ? .on : .off
         let showClose = defaults.object(forKey: "showTabCloseButton") as? Bool ?? true
         close.state = showClose ? .on : .off
         let closes = defaults.bool(forKey: "tabButtonClosesWindow")
