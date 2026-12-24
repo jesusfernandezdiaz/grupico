@@ -430,6 +430,7 @@ final class WorkspaceStore {
         cancelWorkspaceSynchronization()
         lastWorkspaceActivation = activation
         guard let workspace = WorkspaceDefinition.match(member.tabName, workspaces: workspaces) else { return }
+        controllers[origin.id]?.preserveWorkspaceSelection(member.id)
         let matches = WorkspaceSelection.matches(workspace, in: groups).filter { $0.groupID != origin.id }
         guard !matches.isEmpty else { return }
         let revision = workspaceSelectionRevision
@@ -471,9 +472,21 @@ final class WorkspaceStore {
         // Click completion still reconciles focus even without an AX notice.
         windowInteractionMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, self.hasAccess,
-                      let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
-                if (event.type == .leftMouseDown || event.type == .keyDown), self.isSynchronizingWorkspaces {
+                guard let self, self.hasAccess else { return }
+                // A desktop-switch shortcut is navigation, not a new tab choice.
+                // Mouse-up also covers Dock/app-menu actions whose activation
+                // may arrive after the input event itself.
+                let desktopNavigation = event.type == .keyDown
+                    && event.modifierFlags.contains(.control) && (123...126).contains(event.keyCode)
+                if event.type == .leftMouseUp || (event.type == .keyDown && !desktopNavigation) {
+                    for controller in self.controllers.values {
+                        if controller.window?.isOnActiveSpace == true && controller.window?.isVisible == true {
+                            controller.releaseWorkspaceSelectionForUserInput()
+                        }
+                    }
+                }
+                guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+                if (event.type == .leftMouseDown || (event.type == .keyDown && !desktopNavigation)), self.isSynchronizingWorkspaces {
                     self.cancelWorkspaceSynchronization()
                 }
                 guard event.type != .keyDown else { return }

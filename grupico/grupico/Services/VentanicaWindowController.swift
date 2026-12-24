@@ -29,6 +29,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     private var activationScheduled = false
     private var pendingActivation: CGWindowID?
     private var focusReconciliationScheduled = false
+    private var workspaceFocus = WorkspaceFocusSelection()
     private var headerInteraction = false
     private var followingNativeWindow = false
     private var nativeGeometryPending = false
@@ -120,6 +121,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func requestSelection(_ id: CGWindowID) {
+        workspaceFocus.release()
         store?.cancelWorkspaceSynchronization()
         pendingSelection = id
         DispatchQueue.main.async { [weak self] in
@@ -130,7 +132,12 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func preserveWorkspaceSelection(_ id: CGWindowID) { workspaceFocus.request(id) }
+
+    func releaseWorkspaceSelectionForUserInput() { workspaceFocus.release() }
+
     func selectForWorkspace(_ id: CGWindowID, completion: (() -> Void)? = nil) {
+        preserveWorkspaceSelection(id)
         pendingSelection = nil
         pendingActivation = nil
         if isGroupMinimized {
@@ -192,9 +199,24 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         guard pendingSelection == nil, pendingActivation == nil,
-              let window, !window.isMiniaturized else { return }
+              let window, !window.isMiniaturized, window.isOnActiveSpace else { return }
         guard let focused = store.accessibility.focusedWindow(in: group.windows) else {
             store.windowDeactivated(in: group)
+            return
+        }
+        if let preferredID = workspaceFocus.windowToRestore(selected: group.selectedID, focused: focused.id,
+                                                            onActiveDesktop: window.isOnActiveSpace) {
+            // Compositor visibility can lag the Space notification. Preserve the
+            // choice and retry on the next focus event/health poll, never adopt
+            // the old focused tab while its replacement is still arriving.
+            guard let preferred = group.selected, preferred.id == preferredID,
+                  store.accessibility.windowServerFrame(preferred) != nil else { return }
+            // Space arrival can restore an old AX-focused window after our
+            // background workspace selection. Reassert that choice without
+            // interpreting the automatic focus as a new workspace request.
+            pendingActivation = NSWorkspace.shared.frontmostApplication?.processIdentifier == preferred.pid ? nil : preferredID
+            store.accessibility.raise(preferred)
+            panel?.showHeader(behind: preferredID)
             return
         }
         if focused.id == group.selectedID {
@@ -287,6 +309,7 @@ final class VentanicaWindowController: NSWindowController, NSWindowDelegate {
         guard !selecting, !closing, let store, let window,
               let next = group.windows.first(where: { $0.id == id }) else { return false }
         guard !isGroupMinimized else { return false }
+        if activating { workspaceFocus.release() }
         // Touching an already active tab must not raise every other app first.
         // That sequence itself can show intermediate windows for a frame.
         if !forceRaise, !bringingGroupForward, !synchronizationPaused, id == group.selectedID, window.isVisible, !window.isMiniaturized,

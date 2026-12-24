@@ -98,9 +98,11 @@ class VentanicaPanel: NSPanel {
         for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
             standardWindowButton(button)?.isHidden = true
         }
-        collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
-        // Transient panels can follow app activation across Spaces. Their
-        // visibility must instead follow the foreign window they decorate.
+        collectionBehavior = WindowSpaces.shared?.canAssignHeaders == true
+            ? [.managed, .ignoresCycle, .fullScreenNone]
+            : [.transient, .ignoresCycle, .fullScreenNone]
+        // A managed header belongs to the reference window's desktop, allowing
+        // WindowServer to carry both through the native Space animation.
         if spaceObserver == nil {
             spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
@@ -169,23 +171,50 @@ class VentanicaPanel: NSPanel {
         guard !isClosing, !groupMinimized else { return }
         guard let memberID = referenceWindowID,
               let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, memberID) as? [[String: Any]],
-              entries.contains(where: {
-                  $0[kCGWindowNumber as String] as? CGWindowID == memberID
-                      && $0[kCGWindowIsOnscreen as String] as? Bool == true
-              }) else {
+              let reference = entries.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == memberID }) else {
+            hideUnattachedHeader()
+            return
+        }
+        let spaces = WindowSpaces.shared
+        var attached = false
+        if let spaces, spaces.canAssignHeaders, let desktop = spaces.desktop(memberID) {
+            let behavior: NSWindow.CollectionBehavior = [.managed, .ignoresCycle, .fullScreenNone]
+            if collectionBehavior != behavior { collectionBehavior = behavior }
+            attached = spaces.assignHeader(self, to: desktop)
+        }
+        if !attached {
+            let fallback: NSWindow.CollectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
+            if collectionBehavior != fallback { collectionBehavior = fallback }
+        }
+        let onscreen = reference[kCGWindowIsOnscreen as String] as? Bool == true
+        if !onscreen {
+            guard attached, spaces?.isOrderedIn(memberID) == true else {
+                hideUnattachedHeader()
+                return
+            }
+            // Another desktop (or a Space mid-gesture) is not an ordered-out
+            // window. Keep the header in the compositor so it slides with it.
             inlineEditor?.finish(commit: true)
             ignoresMouseEvents = true
-            if isVisible { orderOut(nil) }
+            if !isVisible { order(.below, relativeTo: Int(memberID)) }
+            needsEntrance = false
+            foreground?.setFrameOrigin(.zero)
             return
         }
         ignoresMouseEvents = false
-        if reordering || !isVisible || !isOnActiveSpace {
+        if reordering || !isVisible || (!attached && !isOnActiveSpace) {
             order(.below, relativeTo: Int(memberID))
         }
         if needsEntrance, let foreground {
             needsEntrance = false
             TabSlide.run(foreground, entering: true)
         }
+    }
+
+    private func hideUnattachedHeader() {
+        inlineEditor?.finish(commit: true)
+        ignoresMouseEvents = true
+        if isVisible { orderOut(nil) }
     }
 
     func dismissHeader() {

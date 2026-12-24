@@ -52,6 +52,24 @@ enum WorkspaceChecks {
                      "Match the displayed title, including manual and automatic names")
         precondition(WorkspaceSelection.matches(WorkspaceDefinition(name: "Sin claves"), in: groups).isEmpty)
         precondition(WorkspaceSelection.matches(inspiration, in: []).isEmpty)
-        print("Workspace checks passed: persistence, case-insensitive keywords, every group, tab order and visible titles.")
+        var focus = WorkspaceFocusSelection()
+        focus.request(5)
+        precondition(focus.windowToRestore(selected: 5, focused: 4, onActiveDesktop: false) == nil,
+                     "Background workspace choices must not activate another desktop")
+        precondition(focus.windowToRestore(selected: 5, focused: nil, onActiveDesktop: true) == nil,
+                     "A group without focus must not steal it from another group or app")
+        precondition(focus.windowToRestore(selected: 5, focused: 4, onActiveDesktop: true) == 5,
+                     "Desktop arrival must preserve the workspace selection over restored AX focus")
+        precondition(focus.windowToRestore(selected: 5, focused: 5, onActiveDesktop: true) == nil)
+        precondition(focus.windowToRestore(selected: 5, focused: 4, onActiveDesktop: true) == 5,
+                     "A late automatic focus event must not undo the restored selection")
+        focus.release()
+        precondition(focus.windowToRestore(selected: 5, focused: 4, onActiveDesktop: true) == nil,
+                     "Real user input must allow a different tab to take focus")
+        focus.request(5)
+        precondition(focus.windowToRestore(selected: 4, focused: 4, onActiveDesktop: true) == nil)
+        precondition(focus.windowToRestore(selected: 5, focused: 4, onActiveDesktop: true) == nil,
+                     "A changed or removed selection must discard the previous workspace choice")
+        print("Workspace checks passed: persistence, case-insensitive keywords, every group, tab order, visible titles and focus restored on desktop arrival.")
     }
 }

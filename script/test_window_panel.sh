@@ -13,6 +13,7 @@ xcrun swiftc -module-cache-path "$ROOT_DIR/build/ModuleCache" \
   "$ROOT_DIR/grupico/grupico/Support/WindowOrder.swift" \
   "$ROOT_DIR/grupico/grupico/Support/WindowGeometry.swift" \
   "$ROOT_DIR/grupico/grupico/Support/FrameUpdateLoop.swift" \
+  "$ROOT_DIR/grupico/grupico/Services/WindowSpaces.swift" \
   "$ROOT_DIR/grupico/grupico/Services/VentanicaPanel.swift" \
   "$ROOT_DIR/grupico/grupico/Services/TabNameEditor.swift" \
   "$ROOT_DIR/grupico/grupico/Views/HeaderDragRegion.swift" \

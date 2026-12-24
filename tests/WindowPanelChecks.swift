@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Darwin
 
 @MainActor
 private final class ClickProbeView: NSView {
@@ -11,6 +12,7 @@ private final class ClickProbeView: NSView {
 
 @main
 enum WindowPanelChecks {
+    @MainActor private static var desktopAssignmentCheck = "sibling desktop unavailable"
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -59,7 +61,7 @@ enum WindowPanelChecks {
                 let failures = checkSpaceVisibility(member: member, panel: panel)
                 panel.close()
                 member.close()
-                let result = failures.isEmpty ? "PASS: header follows reference visibility across app activation, Space changes, repeated ordering and missing windows" : "FAIL: " + failures.joined(separator: "; ")
+                let result = failures.isEmpty ? "PASS: header desktop membership, \(desktopAssignmentCheck), visibility across activation, Space changes, repeated ordering and missing windows" : "FAIL: " + failures.joined(separator: "; ")
                 try? result.write(toFile: output, atomically: true, encoding: .utf8)
                 app.terminate(nil)
                 return
@@ -126,8 +128,9 @@ enum WindowPanelChecks {
             for button: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 if panel.standardWindowButton(button)?.isHidden == false { failures.append("header still shows traffic lights") }
             }
-            if !panel.collectionBehavior.contains(.transient) || panel.collectionBehavior.contains(.managed) {
-                failures.append("header participates in Mission Control")
+            if panel.collectionBehavior.contains(.canJoinAllSpaces)
+                || panel.collectionBehavior.contains(.moveToActiveSpace) {
+                failures.append("header follows the active desktop instead of its group")
             }
             @MainActor func checkHeader(_ description: String) {
                 let overlap = panel.frame.intersection(member.frame)
@@ -205,8 +208,40 @@ enum WindowPanelChecks {
         waitForReference(visible: true)
         panel.showHeader(behind: memberID)
         if !panel.isVisible { failures.append("visible member has no header") }
-        // Ordered-out references model members outside the active Space without
-        // changing the user's desktop or requiring Accessibility permission.
+        if let spaces = WindowSpaces.shared, spaces.canAssignHeaders, let desktop = spaces.desktop(memberID) {
+            if spaces.desktop(CGWindowID(panel.windowNumber)) != desktop || !panel.collectionBehavior.contains(.managed) {
+                failures.append("header did not join the reference window's desktop")
+            }
+            if spaces.isOrderedIn(memberID) != true { failures.append("visible reference is not reported as ordered in") }
+        }
+        // Move only the test-owned fixtures to an existing sibling desktop.
+        // The user's active desktop and other applications never change.
+        if let spaces = WindowSpaces.shared, spaces.canAssignHeaders,
+           let home = spaces.desktop(memberID), let other = siblingDesktop(of: home) {
+            if !spaces.assignHeader(member, to: other) {
+                failures.append("could not assign the owned fixture to a sibling desktop")
+            } else {
+                desktopAssignmentCheck = "real sibling desktop assignment and restoration"
+                waitForReference(visible: false)
+                panel.reconcileSpaceVisibility()
+                if spaces.desktop(CGWindowID(panel.windowNumber)) != other
+                    || !panel.isVisible || !panel.ignoresMouseEvents {
+                    failures.append("off-desktop header was hidden or detached from its reference")
+                }
+                NotificationCenter.default.post(name: NSApplication.willBecomeActiveNotification, object: NSApp)
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+                if spaces.desktop(CGWindowID(panel.windowNumber)) != other || !panel.isVisible {
+                    failures.append("activation or Space notification removed the parked header")
+                }
+                if !spaces.assignHeader(member, to: home) { failures.append("could not restore the owned fixture's desktop") }
+                waitForReference(visible: true)
+                panel.reconcileSpaceVisibility()
+                if spaces.desktop(CGWindowID(panel.windowNumber)) != home || panel.ignoresMouseEvents {
+                    failures.append("header did not follow its reference back to the original desktop")
+                }
+            }
+        }
+        // Ordered-out references must still hide their headers immediately.
         member.orderOut(nil)
         waitForReference(visible: false)
         NotificationCenter.default.post(name: NSApplication.willBecomeActiveNotification, object: NSApp)
@@ -247,6 +282,26 @@ enum WindowPanelChecks {
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         if !panel.ignoresMouseEvents { failures.append("Space change restored a minimized header") }
         return failures
+    }
+
+    @MainActor private static func siblingDesktop(of home: UInt64) -> UInt64? {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_LOCAL) else { return nil }
+        defer { dlclose(handle) }
+        typealias Connection = @convention(c) () -> Int32
+        typealias Displays = @convention(c) (Int32) -> Unmanaged<CFArray>?
+        guard let cidSymbol = dlsym(handle, "SLSMainConnectionID"),
+              let displaysSymbol = dlsym(handle, "SLSCopyManagedDisplaySpaces") else { return nil }
+        let cid = unsafeBitCast(cidSymbol, to: Connection.self)()
+        let displays = unsafeBitCast(displaysSymbol, to: Displays.self)
+        guard let result = displays(cid)?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        for display in result {
+            guard let spaces = display["Spaces"] as? [[String: Any]],
+                  spaces.contains(where: { ($0["id64"] as? NSNumber)?.uint64Value == home }) else { continue }
+            return spaces.first(where: {
+                ($0["type"] as? NSNumber)?.intValue == 0 && ($0["id64"] as? NSNumber)?.uint64Value != home
+            }).flatMap { ($0["id64"] as? NSNumber)?.uint64Value }
+        }
+        return nil
     }
 
     @MainActor private static func checkInlineRename(in panel: VentanicaPanel) -> [String] {
